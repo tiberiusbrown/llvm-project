@@ -2362,6 +2362,77 @@ bool RAGreedy::tryRecoloringCandidates(PQueue &RecoloringQueue,
 //                            Main Entry Point
 //===----------------------------------------------------------------------===//
 
+/// A live range that only ever accesses one sub-register lane does not need
+/// the full register of its class. A split or spill product of such a range
+/// inherits the wide class, which can leave a one-instruction range that no
+/// register can hold while a register fit for the lane is free, for example
+/// the odd word of a register pair. When allocation of such a range has
+/// failed, rename it to a standalone register of the target's lane class and
+/// let the allocator retry. This is the last resort before reporting an
+/// error, so it never changes a function that allocates without it.
+bool RAGreedy::trySubRegNarrowing(const LiveInterval &VirtReg,
+                                  SmallVectorImpl<Register> &NewVRegs) {
+  Register Reg = VirtReg.reg();
+  const TargetRegisterClass *RC = MRI->getRegClass(Reg);
+  unsigned SubIdx = 0;
+  SmallVector<MachineOperand *, 8> Operands;
+  for (MachineOperand &MO : MRI->reg_operands(Reg)) {
+    const MachineInstr &MI = *MO.getParent();
+    // Inline assembly constrains the whole register, and operands inside a
+    // bundle cannot be retyped independently.
+    if (MI.isInlineAsm() || MI.isBundled() || MO.isImplicit() || MO.isDebug())
+      return false;
+    unsigned Idx = MO.getSubReg();
+    if (!Idx || (SubIdx && Idx != SubIdx))
+      return false;
+    SubIdx = Idx;
+    Operands.push_back(&MO);
+  }
+  if (!SubIdx)
+    return false;
+
+  const TargetRegisterClass *NarrowRC =
+      TRI->getStandaloneSubRegClass(RC, SubIdx);
+  // The operand constraints apply to the lane value itself, so they carry over
+  // to the renamed register unchanged.
+  for (MachineOperand *MO : Operands) {
+    if (!NarrowRC)
+      return false;
+    const MachineInstr &MI = *MO->getParent();
+    if (const TargetRegisterClass *OpRC =
+            MI.getRegClassConstraint(MO->getOperandNo(), TII, TRI))
+      NarrowRC = TRI->getCommonSubClass(NarrowRC, OpRC);
+  }
+  if (!NarrowRC)
+    return false;
+
+  LLVM_DEBUG(dbgs() << "Narrowing " << printReg(Reg, TRI) << " to a "
+                    << TRI->getRegClassName(NarrowRC) << " register\n");
+  Register NewReg = MRI->createVirtualRegister(NarrowRC);
+  VRM->grow();
+  for (MachineOperand *MO : Operands) {
+    MO->setReg(NewReg);
+    MO->setSubReg(0);
+    // A read-undef def only means that the other lanes are not read, which is
+    // meaningless on a def of the whole register.
+    if (MO->isDef())
+      MO->setIsUndef(false);
+  }
+
+  LiveInterval &NewLI = LIS->createAndComputeVirtRegInterval(NewReg);
+  VRAI->calculateSpillWeightAndHint(NewLI);
+  if (!VirtReg.isSpillable())
+    NewLI.markNotSpillable();
+  DebugVars->splitRegister(Reg, ArrayRef<Register>(NewReg), *LIS);
+  aboutToRemoveInterval(VirtReg);
+  LIS->removeInterval(Reg);
+  NewVRegs.push_back(NewReg);
+
+  if (VerifyEnabled)
+    MF->verify(LIS, Indexes, "After sub-register narrowing", &errs());
+  return true;
+}
+
 MCRegister RAGreedy::selectOrSplit(const LiveInterval &VirtReg,
                                    SmallVectorImpl<Register> &NewVRegs) {
   CutOffInfo = CO_None;
@@ -2370,6 +2441,8 @@ MCRegister RAGreedy::selectOrSplit(const LiveInterval &VirtReg,
   RecoloringStack RecolorStack;
   MCRegister Reg =
       selectOrSplitImpl(VirtReg, NewVRegs, FixedRegisters, RecolorStack);
+  if (Reg == ~0U && NewVRegs.empty() && trySubRegNarrowing(VirtReg, NewVRegs))
+    return MCRegister();
   if (Reg == ~0U && (CutOffInfo != CO_None)) {
     uint8_t CutOffEncountered = CutOffInfo & (CO_Depth | CO_Interf);
     if (CutOffEncountered == CO_Depth)

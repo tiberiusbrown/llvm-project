@@ -559,6 +559,22 @@ public:
     return nullptr;
   }
 
+  /// Returns a register class for a standalone virtual register that can hold
+  /// the value of sub-register \p SubRegIdx of a register in \p RC.
+  ///
+  /// A live range that only ever accesses one lane of a wide register can be
+  /// renamed to a register of this class, which frees it from the alignment
+  /// and pairing constraints of \p RC. The allocator uses this as a last
+  /// resort for such a range that cannot otherwise be allocated or spilled.
+  /// The class must be a superset of getSubRegisterClass(\p RC, \p SubRegIdx)
+  /// when that is known. Returns null if the target does not support this,
+  /// which is the default.
+  virtual const TargetRegisterClass *
+  getStandaloneSubRegClass(const TargetRegisterClass *RC,
+                           unsigned SubRegIdx) const {
+    return nullptr;
+  }
+
   /// Returns true if sub-register \p Idx can be used with register class \p RC.
   /// Idx is valid if the largest subclass of RC that supports sub-register
   /// index Idx is same as RC. That is, every physical register in RC supports

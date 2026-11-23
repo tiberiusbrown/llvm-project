@@ -259,6 +259,27 @@ public:
           Register Hi = TRI.getSubReg(Dest, AVM::sub_hi16);
           Register SrcLo = MI.getOperand(1).getReg();
           Register SrcHi = MI.getOperand(2).getReg();
+          bool LoUndef = MI.getOperand(1).isUndef();
+          bool HiUndef = MI.getOperand(2).isUndef();
+          // An undefined word carries no value, so no code is needed to
+          // build it. The destination word is still defined, but only in
+          // the register state, so later reads of the pair stay valid. Place
+          // that definition after the moves, which may read the register.
+          if (LoUndef || HiUndef) {
+            if (!LoUndef)
+              EmitMove(MBB, MI, Lo, SrcLo);
+            if (!HiUndef)
+              EmitMove(MBB, MI, Hi, SrcHi);
+            if (LoUndef)
+              BuildMI(MBB, MI, MI.getDebugLoc(),
+                      TII.get(TargetOpcode::IMPLICIT_DEF), Lo);
+            if (HiUndef)
+              BuildMI(MBB, MI, MI.getDebugLoc(),
+                      TII.get(TargetOpcode::IMPLICIT_DEF), Hi);
+            MI.eraseFromParent();
+            Changed = true;
+            continue;
+          }
           // The destination can overlap either source. Resolve these as
           // parallel copies, including a cycle when both words are reversed.
           if (Lo == SrcHi && Hi == SrcLo) {

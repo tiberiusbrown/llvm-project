@@ -780,9 +780,22 @@ MachineInstr *TargetInstrInfo::foldMemoryOperand(MachineInstr &MI,
             NewMI->mayLoad()) &&
            "Folded a use to a non-load!");
     assert(MFI.getObjectOffset(FI) != -1);
+    unsigned MemOffset = 0;
+    if (MI.isCopy() && Ops.size() == 1 && Ops.front() == 1) {
+      const MachineOperand &Src = MI.getOperand(1);
+      if (Src.getSubReg() && Src.getReg().isVirtual()) {
+        unsigned Size, Offset;
+        const auto *RC = MF.getRegInfo().getRegClass(Src.getReg());
+        if (getStackSlotRange(RC, Src.getSubReg(), Size, Offset, MF))
+          MemOffset = Offset;
+      }
+    }
     MachineMemOperand *MMO =
-        MF.getMachineMemOperand(MachinePointerInfo::getFixedStack(MF, FI),
-                                Flags, MemSize, MFI.getObjectAlign(FI));
+        MF.getMachineMemOperand(MachinePointerInfo::getFixedStack(MF, FI,
+                                                                  MemOffset),
+                                Flags, MemSize,
+                                commonAlignment(MFI.getObjectAlign(FI),
+                                                MemOffset));
     NewMI->addMemOperand(MF, MMO);
 
     // The pass "x86 speculative load hardening" always attaches symbols to

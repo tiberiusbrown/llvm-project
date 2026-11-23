@@ -137,6 +137,20 @@ static bool crossesFixedServiceClassBoundary(const TargetRegisterClass *SrcRC,
   return NewFixed;
 }
 
+// A pair's words are ordinary 16-bit values: one that is only ever accessed
+// as a word does not need its pair. In particular, the low word of an upper
+// pair is r4 or r6, but the value it holds can also live in r5 or r7. Fixed
+// service classes are ABI carriers that must keep their register.
+const TargetRegisterClass *
+AVMRegisterInfo::getStandaloneSubRegClass(const TargetRegisterClass *RC,
+                                          unsigned SubRegIdx) const {
+  if ((SubRegIdx != AVM::sub_lo16 && SubRegIdx != AVM::sub_hi16) ||
+      !AVM::GPR32RegClass.hasSubClassEq(RC) ||
+      isAVMFixedServiceRegisterClass(RC))
+    return nullptr;
+  return &AVM::GPR16RegClass;
+}
+
 // Fixed service register classes describe short ABI setup/result intervals.
 // They must not absorb a general live interval through coalescing. General and
 // fixed intervals must remain separate so the general interval remains

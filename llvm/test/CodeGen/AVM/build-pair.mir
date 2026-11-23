@@ -8,6 +8,12 @@
   define void @swap_upper() { ret void }
   define void @swap_cold() { ret void }
   define void @broadcast() { ret void }
+  define void @undef_high_in_place() { ret void }
+  define void @undef_high_moved() { ret void }
+  define void @undef_high_swap() { ret void }
+  define void @undef_low() { ret void }
+  define void @undef_low_swap() { ret void }
+  define void @undef_both() { ret void }
 ...
 ---
 name: identity
@@ -92,4 +98,82 @@ body: |
     ; CHECK-NEXT: RET
     $r0r1 = BUILD_PAIR_PSEUDO $r0, $r0
     RET_PSEUDO implicit-def dead $sp, implicit $sp
+...
+---
+# An undefined word is not built, but its register is still defined so that
+# later reads of the pair stay valid. The XOR exchange would otherwise read
+# the undefined register.
+name: undef_high_in_place
+body: |
+  bb.0:
+    liveins: $r4
+    ; CHECK-LABEL: name: undef_high_in_place
+    ; CHECK: $r5 = IMPLICIT_DEF
+    ; CHECK-NEXT: RET
+    $r4r5 = BUILD_PAIR_PSEUDO $r4, undef $r5
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4r5
+...
+---
+name: undef_high_moved
+body: |
+  bb.0:
+    liveins: $r6
+    ; CHECK-LABEL: name: undef_high_moved
+    ; CHECK: $r4 = MOV $r6
+    ; CHECK-NEXT: $r5 = IMPLICIT_DEF
+    ; CHECK-NEXT: RET
+    $r4r5 = BUILD_PAIR_PSEUDO $r6, undef $r7
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4r5
+...
+---
+# The low word sits in the high register and the high word is undefined.
+name: undef_high_swap
+body: |
+  bb.0:
+    liveins: $r5
+    ; CHECK-LABEL: name: undef_high_swap
+    ; CHECK-NOT: XOR
+    ; CHECK: $r4 = MOV $r5
+    ; CHECK-NEXT: $r5 = IMPLICIT_DEF
+    ; CHECK-NEXT: RET
+    $r4r5 = BUILD_PAIR_PSEUDO $r5, undef $r4
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4r5
+...
+---
+name: undef_low
+body: |
+  bb.0:
+    liveins: $r7
+    ; CHECK-LABEL: name: undef_low
+    ; CHECK: $r5 = MOV $r7
+    ; CHECK-NEXT: $r4 = IMPLICIT_DEF
+    ; CHECK-NEXT: RET
+    $r4r5 = BUILD_PAIR_PSEUDO undef $r6, $r7
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4r5
+...
+---
+# The move reads the register that the undefined low word overwrites, so the
+# definition must follow it.
+name: undef_low_swap
+body: |
+  bb.0:
+    liveins: $r4
+    ; CHECK-LABEL: name: undef_low_swap
+    ; CHECK-NOT: XOR
+    ; CHECK: $r5 = MOV $r4
+    ; CHECK-NEXT: $r4 = IMPLICIT_DEF
+    ; CHECK-NEXT: RET
+    $r4r5 = BUILD_PAIR_PSEUDO undef $r5, $r4
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4r5
+...
+---
+name: undef_both
+body: |
+  bb.0:
+    ; CHECK-LABEL: name: undef_both
+    ; CHECK: $r4 = IMPLICIT_DEF
+    ; CHECK-NEXT: $r5 = IMPLICIT_DEF
+    ; CHECK-NEXT: RET
+    $r4r5 = BUILD_PAIR_PSEUDO undef $r6, undef $r7
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4r5
 ...

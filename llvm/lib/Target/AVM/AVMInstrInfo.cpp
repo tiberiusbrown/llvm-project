@@ -57,7 +57,7 @@ Register AVMInstrInfo::isLoadFromStackSlot(const MachineInstr &MI,
   if ((MI.getOpcode() == AVM::STACK_LOAD16_PSEUDO ||
        MI.getOpcode() == AVM::STACK_LOAD32_PSEUDO) &&
       MI.getOperand(1).isFI() && MI.getOperand(2).getImm() == 0 &&
-      !MI.hasOrderedMemoryRef()) {
+      !MI.getOperand(0).getSubReg() && !MI.hasOrderedMemoryRef()) {
     FrameIndex = MI.getOperand(1).getIndex();
     return MI.getOperand(0).getReg();
   }
@@ -232,15 +232,52 @@ void AVMInstrInfo::storeRegToStackSlot(MachineBasicBlock &MBB,
     // Splitting a live interval can leave only one word defined. A full-pair
     // spill would overwrite the other word of the original spill slot with
     // an unrelated physical-register value. Preserve that word in memory.
-    if (const MachineInstr *Def = MF.getRegInfo().getUniqueVRegDef(SrcReg))
-      for (const MachineOperand &MO : Def->all_defs())
-        if (MO.getReg() == SrcReg && MO.isUndef() &&
-            (MO.getSubReg() == AVM::sub_lo16 ||
-             MO.getSubReg() == AVM::sub_hi16)) {
-          SubReg = MO.getSubReg();
-          Offset = SubReg == AVM::sub_hi16 ? 2 : 0;
+    //
+    // First, the other word is never defined when every def writes the same
+    // word, however many defs there are, for example a split copy followed by
+    // a two-address update of that word.
+    for (const MachineOperand &MO : MF.getRegInfo().def_operands(SrcReg)) {
+      unsigned DefSubReg = MO.getSubReg();
+      if ((DefSubReg != AVM::sub_lo16 && DefSubReg != AVM::sub_hi16) ||
+          (SubReg && SubReg != DefSubReg)) {
+        SubReg = 0;
+        break;
+      }
+      SubReg = DefSubReg;
+    }
+    // Otherwise, find the words defined at the spill. A def of a word that
+    // is read-undef ends the liveness of the other word, and a def of the
+    // whole pair defines both, so the nearest of either ends the search.
+    // Reaching the block start leaves both words live.
+    if (!SubReg) {
+      unsigned Lanes = 0; // Bit 0 is the low word, bit 1 the high word.
+      for (MachineBasicBlock::iterator It = MI; It != MBB.begin();) {
+        const MachineInstr &Prev = *--It;
+        if (Prev.isDebugInstr())
+          continue;
+        bool Ends = false;
+        for (const MachineOperand &MO : Prev.all_defs()) {
+          if (MO.getReg() != SrcReg)
+            continue;
+          unsigned DefSubReg = MO.getSubReg();
+          if (DefSubReg == AVM::sub_lo16 || DefSubReg == AVM::sub_hi16) {
+            Lanes |= DefSubReg == AVM::sub_lo16 ? 1 : 2;
+            Ends |= MO.isUndef();
+          } else {
+            Lanes = 3;
+            Ends = true;
+          }
+        }
+        if (Ends) {
+          if (Lanes == 1)
+            SubReg = AVM::sub_lo16;
+          else if (Lanes == 2)
+            SubReg = AVM::sub_hi16;
           break;
         }
+      }
+    }
+    Offset = SubReg == AVM::sub_hi16 ? 2 : 0;
   }
   MachineMemOperand *MMO = MF.getMachineMemOperand(
       MachinePointerInfo::getFixedStack(MF, FrameIndex, Offset),
@@ -288,6 +325,51 @@ void AVMInstrInfo::loadRegFromStackSlot(MachineBasicBlock &MBB,
       .addImm(0)
       .addMemOperand(MMO)
       .setMIFlag(Flags);
+}
+
+MachineInstr *AVMInstrInfo::foldMemoryOperandImpl(
+    MachineFunction &MF, MachineInstr &MI, ArrayRef<unsigned> Ops,
+    int FrameIndex, MachineInstr *&, LiveIntervals *, VirtRegMap *) const {
+  if (!MI.isCopy() || MI.getNumOperands() != 2 || Ops.size() != 1 ||
+      Ops.front() != 1)
+    return nullptr;
+
+  const MachineOperand &Src = MI.getOperand(1);
+  if (!Src.getReg().isVirtual() || Src.isUndef() ||
+      (Src.getSubReg() != AVM::sub_lo16 && Src.getSubReg() != AVM::sub_hi16))
+    return nullptr;
+
+  // The destination takes one word: a word register, or a word of another
+  // pair, such as the copy a live range split leaves behind.
+  const MachineRegisterInfo &MRI = MF.getRegInfo();
+  const MachineOperand &DstOp = MI.getOperand(0);
+  Register Dst = DstOp.getReg();
+  if (DstOp.getSubReg()) {
+    if (!Dst.isVirtual() ||
+        (DstOp.getSubReg() != AVM::sub_lo16 &&
+         DstOp.getSubReg() != AVM::sub_hi16) ||
+        !AVM::GPR32RegClass.hasSubClassEq(MRI.getRegClass(Dst)))
+      return nullptr;
+  } else if (Dst.isPhysical()
+                 ? !AVM::GPR16RegClass.contains(Dst)
+                 : !AVM::GPR16RegClass.hasSubClassEq(MRI.getRegClass(Dst))) {
+    return nullptr;
+  }
+
+  unsigned Size, Offset;
+  if (!getStackSlotRange(MRI.getRegClass(Src.getReg()), Src.getSubReg(), Size,
+                         Offset, MF) ||
+      MF.getFrameInfo().getObjectSize(FrameIndex) < Offset + Size)
+    return nullptr;
+
+  // Reload the requested lane directly into the COPY destination. Requiring
+  // an aligned pair at the use can exhaust the available registers even when
+  // the scalar destination is free, for example during call argument setup.
+  return BuildMI(*MI.getParent(), MI, MI.getDebugLoc(),
+                 get(AVM::STACK_LOAD16_PSEUDO))
+      .add(MI.getOperand(0))
+      .addFrameIndex(FrameIndex)
+      .addImm(Offset);
 }
 
 namespace {

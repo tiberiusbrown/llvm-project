@@ -40,6 +40,9 @@ public:
                       unsigned SubReg, const TargetRegisterClass *DstRC,
                       unsigned DstSubReg, const TargetRegisterClass *NewRC,
                       LiveIntervals &LIS) const override;
+  const TargetRegisterClass *
+  getStandaloneSubRegClass(const TargetRegisterClass *RC,
+                           unsigned SubRegIdx) const override;
   bool eliminateFrameIndex(MachineBasicBlock::iterator MI, int SPAdj,
                            unsigned FIOperandNum,
                            RegScavenger *RS = nullptr) const override;

@@ -379,6 +379,7 @@ private:
                                      SmallVectorImpl<Register> &,
                                      SmallVirtRegSet &, RecoloringStack &,
                                      unsigned);
+  bool trySubRegNarrowing(const LiveInterval &, SmallVectorImpl<Register> &);
   bool tryRecoloringCandidates(PQueue &, SmallVectorImpl<Register> &,
                                SmallVirtRegSet &, RecoloringStack &, unsigned);
   void tryHintRecoloring(const LiveInterval &, DenseSet<Register> &);
