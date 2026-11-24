@@ -253,7 +253,9 @@ void AVMFrameLowering::determineCalleeSaves(MachineFunction &MF,
                                             BitVector &SavedRegs,
                                             RegScavenger *RS) const {
   TargetFrameLowering::determineCalleeSaves(MF, SavedRegs, RS);
-  if (hasFP(MF))
+  // Saving the caller's frame pointer is only for restoring it on return. A
+  // function with no registers to preserve never returns to its caller.
+  if (hasFP(MF) && getMustPreserveRegisters(MF))
     SavedRegs.set(AVM::R3);
 }
 

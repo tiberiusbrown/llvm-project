@@ -102,7 +102,14 @@ bool AVMRegisterInfo::getRegAllocationHints(
 
 const uint16_t *
 AVMRegisterInfo::getCalleeSavedRegs(const MachineFunction *MF) const {
-  if (MF->getFunction().getCallingConv() == CallingConv::PreserveNone)
+  const Function &F = MF->getFunction();
+  // Nothing can observe the registers of a function that never returns to its
+  // caller and never unwinds into it, such as a program's entry point. This
+  // holds with unwind tables too, which only describe where registers are
+  // saved; a debugger sees the clobbered values in the frames above it.
+  if (F.doesNotReturn() && F.doesNotThrow())
+    return CSR_AVM_NoRegs_SaveList;
+  if (F.getCallingConv() == CallingConv::PreserveNone)
     return CSR_AVM_PreserveNone_SaveList;
   return CSR_AVM_SaveList;
 }

@@ -1021,7 +1021,9 @@ public:
           uint64_t Offset = MI.getOperand(0).getImm();
           if (!isUInt<8>(Offset + 2))
             report_fatal_error("AVM outgoing pointer offset exceeds u8");
-          RegState Kill = getKillRegState(MI.getOperand(1).isKill());
+          // Each word is stored on its own, so each carries the pair's state.
+          RegState Kill = getKillRegState(MI.getOperand(1).isKill()) |
+                          getUndefRegState(MI.getOperand(1).isUndef());
           unsigned LoOpcode =
               PreferCompact(IsUpper(Lo) && isUInt<4>(Offset),
                             AVM::STSP16_COMPACT, AVM::AVMCostKind::StSp16Short,
@@ -1050,7 +1052,8 @@ public:
           uint64_t Offset = MI.getOperand(0).getImm();
           if (!isUInt<8>(Offset + 2))
             report_fatal_error("AVM outgoing i32 argument offset exceeds u8");
-          RegState Kill = getKillRegState(MI.getOperand(1).isKill());
+          RegState Kill = getKillRegState(MI.getOperand(1).isKill()) |
+                          getUndefRegState(MI.getOperand(1).isUndef());
           auto EmitWord = [&](Register Reg, uint64_t WordOffset) {
             unsigned Opcode = PreferCompact(
                 IsUpper(Reg) && isUInt<4>(WordOffset), AVM::STSP16_COMPACT,

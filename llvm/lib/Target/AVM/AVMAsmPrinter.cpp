@@ -61,7 +61,7 @@ class AVMAsmPrinter final : public AsmPrinter {
   bool HasLandingPads = false;
 
   MCSection *getStackCallsSection(StringRef Name = ".avm.stackcalls") {
-    const auto &Text = cast<MCSectionELF>(*MF->getSection());
+    const auto &Text = static_cast<const MCSectionELF &>(*MF->getSection());
     unsigned Flags = ELF::SHF_LINK_ORDER;
     StringRef Group;
     if (const MCSymbol *G = Text.getGroup()) {
@@ -70,7 +70,8 @@ class AVMAsmPrinter final : public AsmPrinter {
     }
     return OutContext.getELFSection(
         Name, ELF::SHT_PROGBITS, Flags, 0, Group, true,
-        Text.getUniqueID(), cast<MCSymbolELF>(Text.getBeginSymbol()));
+        Text.getUniqueID(),
+        static_cast<const MCSymbolELF *>(Text.getBeginSymbol()));
   }
 
   void emitStackCall(const MCInst &Call, unsigned Bytes, bool Tail,

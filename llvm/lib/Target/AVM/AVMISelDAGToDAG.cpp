@@ -1830,9 +1830,9 @@ private:
     }
 
     SDValue TFI = CurDAG->getTargetFrameIndex(FrameIndex, MVT::i16);
-    SDValue Ops[] = {TFI,
-                     CurDAG->getTargetConstant(Offset, SDLoc(Node), MVT::i16),
-                     Load->getChain()};
+    SDValue Ops[] = {
+        TFI, CurDAG->getSignedTargetConstant(Offset, SDLoc(Node), MVT::i16),
+        Load->getChain()};
     SDNode *Result = CurDAG->getMachineNode(
         Opcode, SDLoc(Node),
         NeedsI32Extend ? EVT(MVT::i16) : Load->getValueType(0), MVT::Other,
@@ -1870,9 +1870,10 @@ private:
     else
       return false;
 
-    SDValue Ops[] = {CurDAG->getTargetFrameIndex(FrameIndex, MVT::i16),
-                     CurDAG->getTargetConstant(Offset, SDLoc(Node), MVT::i16),
-                     Store->getValue(), Store->getChain()};
+    SDValue Ops[] = {
+        CurDAG->getTargetFrameIndex(FrameIndex, MVT::i16),
+        CurDAG->getSignedTargetConstant(Offset, SDLoc(Node), MVT::i16),
+        Store->getValue(), Store->getChain()};
     SDNode *Result =
         CurDAG->getMachineNode(Opcode, SDLoc(Node), MVT::Other, Ops);
     CurDAG->setNodeMemRefs(cast<MachineSDNode>(Result),

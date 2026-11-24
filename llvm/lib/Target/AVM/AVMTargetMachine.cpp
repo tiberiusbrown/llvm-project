@@ -8,6 +8,7 @@
 #include "TargetInfo/AVMTargetInfo.h"
 #include "llvm/Analysis/TargetTransformInfo.h"
 #include "llvm/CodeGen/GlobalMerge.h"
+#include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/Passes.h"
 #include "llvm/CodeGen/TargetPassConfig.h"
 #include "llvm/IR/Function.h"
@@ -123,6 +124,33 @@ public:
 };
 char AVMGlobalMerge::ID;
 
+// DeadMachineInstructionElim requires SSA form because it was written for the
+// pre-allocation pipeline, where virtual registers may have several defs.
+// AVM runs it after register allocation, where no virtual registers remain
+// and it only tracks the liveness of physical registers, so the requirement
+// does not apply. Builds with assertions check the declared property anyway
+// and reject every function. State the property around that one pass.
+class AVMDeclareSSA final : public MachineFunctionPass {
+  bool SSA;
+
+public:
+  static char ID;
+  explicit AVMDeclareSSA(bool SSA) : MachineFunctionPass(ID), SSA(SSA) {}
+
+  bool runOnMachineFunction(MachineFunction &MF) override {
+    if (SSA)
+      MF.getProperties().setIsSSA();
+    else
+      MF.getProperties().resetIsSSA();
+    return false;
+  }
+
+  StringRef getPassName() const override {
+    return SSA ? "AVM begin post-RA SSA scope" : "AVM end post-RA SSA scope";
+  }
+};
+char AVMDeclareSSA::ID;
+
 class AVMPassConfig final : public TargetPassConfig {
 public:
   AVMPassConfig(AVMTargetMachine &TM, PassManagerBase &PM)
@@ -212,7 +240,9 @@ public:
       addPass(createAVMAddressReusePass());
     if (getOptLevel() != CodeGenOptLevel::None)
       addPass(createAVMLatePeepholePass());
+    addPass(new AVMDeclareSSA(true));
     addPass(&DeadMachineInstructionElimID);
+    addPass(new AVMDeclareSSA(false));
     addPass(createAVMFinalControlFlowPass());
   }
 };

@@ -845,11 +845,10 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
         } else {
           WordValue V = MI.getOperand(1).isUndef() ? Fresh() : Values[Reg];
           Remove = Found != Stack.end() && Found->second.equals(V);
-          for (auto S = Stack.begin(); S != Stack.end();) {
-            auto Current = S++;
-            if (Current->first < At + 2 && At < Current->first + 2)
-              Stack.erase(Current);
-          }
+          // Forget every word that overlaps this store. Erasing invalidates
+          // iterators, so erase by key rather than while iterating.
+          for (int64_t Overlap = At - 1; Overlap <= At + 1; ++Overlap)
+            Stack.erase(Overlap);
           Stack[At] = V;
         }
       }

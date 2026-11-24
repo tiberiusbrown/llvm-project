@@ -1,0 +1,58 @@
+# RUN: llc -mtriple=avm -run-pass=avm-expand-pseudo -verify-machineinstrs %s -o - | FileCheck %s
+
+# An outgoing store of a pair is split into one store per word. An undefined
+# pair, such as a poison argument, must leave every word undefined, or the
+# stores read registers that were never written.
+
+--- |
+  define void @undef_i24() { ret void }
+  define void @undef_i32() { ret void }
+  define void @killed_i24() { ret void }
+  define void @killed_i32() { ret void }
+...
+---
+name: undef_i24
+body: |
+  bb.0:
+    ; CHECK-LABEL: name: undef_i24
+    ; CHECK: STSP16_COMPACT 0, undef $r4, implicit $sp
+    ; CHECK-NEXT: STSP8_COMPACT 2, undef $r5, implicit $sp
+    ; CHECK-NEXT: RET
+    OUT_STORE24_PSEUDO 0, undef $r4r5, implicit $sp
+    RET_PSEUDO implicit-def dead $sp, implicit $sp
+...
+---
+name: undef_i32
+body: |
+  bb.0:
+    ; CHECK-LABEL: name: undef_i32
+    ; CHECK: STSP16_COMPACT 4, undef $r6, implicit $sp
+    ; CHECK-NEXT: STSP16_COMPACT 6, undef $r7, implicit $sp
+    ; CHECK-NEXT: RET
+    OUT_STORE32_PSEUDO 4, undef $r6r7, implicit $sp
+    RET_PSEUDO implicit-def dead $sp, implicit $sp
+...
+---
+name: killed_i24
+body: |
+  bb.0:
+    liveins: $r4r5
+    ; CHECK-LABEL: name: killed_i24
+    ; CHECK: STSP16_COMPACT 0, killed $r4, implicit $sp
+    ; CHECK-NEXT: STSP8_COMPACT 2, killed $r5, implicit $sp
+    ; CHECK-NEXT: RET
+    OUT_STORE24_PSEUDO 0, killed $r4r5, implicit $sp
+    RET_PSEUDO implicit-def dead $sp, implicit $sp
+...
+---
+name: killed_i32
+body: |
+  bb.0:
+    liveins: $r6r7
+    ; CHECK-LABEL: name: killed_i32
+    ; CHECK: STSP16_COMPACT 4, killed $r6, implicit $sp
+    ; CHECK-NEXT: STSP16_COMPACT 6, killed $r7, implicit $sp
+    ; CHECK-NEXT: RET
+    OUT_STORE32_PSEUDO 4, killed $r6r7, implicit $sp
+    RET_PSEUDO implicit-def dead $sp, implicit $sp
+...

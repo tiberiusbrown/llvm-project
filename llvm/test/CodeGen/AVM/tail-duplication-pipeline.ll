@@ -11,7 +11,9 @@
 ; O2-NEXT: AVM post-RA pseudo instruction expansion
 ; O2-NEXT: AVM available data-address reuse
 ; O2-NEXT: AVM late peephole
+; O2-NEXT: AVM begin post-RA SSA scope
 ; O2-NEXT: Remove dead machine instructions
+; O2-NEXT: AVM end post-RA SSA scope
 ; O2-NEXT: AVM final control-flow cleanup
 
 ; O0: AVM measured branch polarity

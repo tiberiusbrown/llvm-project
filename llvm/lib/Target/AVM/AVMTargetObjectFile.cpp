@@ -102,7 +102,7 @@ MCSection *AVMTargetObjectFile::moveToFlash(MCSection *Section) const {
       (Twine(".flash") + Suffix).str(), ELFSection->getType(), Flags,
       ELFSection->getEntrySize(), ELFSection->getGroup(),
       ELFSection->isComdat(), ELFSection->getUniqueID(),
-      LinkedTo ? cast<MCSymbolELF>(LinkedTo) : nullptr);
+      LinkedTo ? static_cast<const MCSymbolELF *>(LinkedTo) : nullptr);
 }
 
 MCSection *AVMTargetObjectFile::classifySection(MCSection *Section,
@@ -277,7 +277,7 @@ MCSection *AVMTargetObjectFile::getExceptionSitesSection(
     const Function &F, const MCSymbol &FnSym, const TargetMachine &TM) const {
   // Grouped and linked with the function text, so discarded functions drop
   // their site records with them.
-  const auto &Text = cast<MCSectionELF>(FnSym.getSection());
+  const auto &Text = static_cast<const MCSectionELF &>(FnSym.getSection());
   unsigned Flags = ELF::SHF_LINK_ORDER;
   StringRef Group;
   if (const MCSymbol *G = Text.getGroup()) {
@@ -286,5 +286,6 @@ MCSection *AVMTargetObjectFile::getExceptionSitesSection(
   }
   return getContext().getELFSection(
       ".avm.eh_sites", ELF::SHT_PROGBITS, Flags, 0, Group, true,
-      Text.getUniqueID(), cast<MCSymbolELF>(Text.getBeginSymbol()));
+      Text.getUniqueID(),
+      static_cast<const MCSymbolELF *>(Text.getBeginSymbol()));
 }
