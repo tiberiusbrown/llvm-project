@@ -1612,6 +1612,9 @@ private:
         break;
       case AVMServiceMemorySizeKind::AfterPointer:
         break;
+      case AVMServiceMemorySizeKind::BeforeOrAfterPointer:
+        Size = LocationSize::beforeOrAfterPointer();
+        break;
       }
       MMOs.push_back(
           MF.getMachineMemOperand(PtrInfo, Access.Flags, Size, Align(1)));

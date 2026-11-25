@@ -115,6 +115,19 @@ let TargetPrefix = "avm" in {
   def int_avm_draw_self_masked : AVMSpriteNoPtrIntrinsic;
   def int_avm_draw_erase : AVMSpriteNoPtrIntrinsic;
 
+  // x, y, map, rows << 8 | cols, stride, flags, then the compiler-only
+  // selected-sprite and framebuffer anchors.  The map is read from address
+  // space zero, which includes the flash window.
+  def int_avm_draw_tilemap
+      : Intrinsic<[],
+                  [llvm_i16_ty, llvm_i16_ty, llvm_ptr_ty, llvm_i16_ty,
+                   llvm_i16_ty, llvm_i16_ty, llvm_ptr_ty, llvm_ptr_ty],
+                  [IntrArgMemOnly, IntrHasSideEffects, IntrWillReturn,
+                   IntrNoCallback, IntrNoFree,
+                   NoCapture<ArgIndex<2>>, ReadOnly<ArgIndex<2>>,
+                   NoCapture<ArgIndex<6>>, ReadOnly<ArgIndex<6>>,
+                   NoCapture<ArgIndex<7>>]>;
+
   class AVMFilledRectIntrinsic
       : Intrinsic<[],
                   [llvm_i16_ty, llvm_i16_ty, llvm_i8_ty, llvm_i8_ty,

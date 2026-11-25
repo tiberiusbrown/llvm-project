@@ -80,3 +80,7 @@ sys get_system_display_type
 
 sys debug_printfv
 # CHECK: sys debug_printfv{{.*}}encoding: [0xd7,0x3d]
+
+sys draw_tilemap
+# CHECK: sys draw_tilemap{{.*}}encoding: [0xd7,0x3e]
+# DIS: sys draw_tilemap

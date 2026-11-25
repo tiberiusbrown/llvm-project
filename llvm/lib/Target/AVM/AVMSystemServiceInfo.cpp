@@ -460,6 +460,39 @@ static constexpr AVMServiceMemoryAccessInfo SpriteNoPtrMemory[] = {
      MachineMemOperand::MOLoad, MS::AfterPointer, 0, 0},
 };
 
+static constexpr AVMServiceInputInfo TilemapInputs[] = {
+    {0, VK::I16, AVM::R4, PP::None, true}, // x
+    {1, VK::I16, AVM::R5, PP::None, true}, // y
+    {2, VK::I16, AVM::R6, PP::None, true}, // map
+    {3, VK::I16, AVM::R7, PP::None, true}, // rows << 8 | cols
+    {4, VK::I16, AVM::R2, PP::None, true}, // stride
+    {5, VK::I16, AVM::R0, PP::None, true}, // flags
+
+    // Compiler-only selected-sprite-state anchor.
+    {6, VK::I16, MCPhysReg(), PP::None, false},
+
+    // Compiler-only framebuffer anchor.
+    {7, VK::I16, MCPhysReg(), PP::None, false},
+};
+static constexpr AVMServiceMemoryAccessInfo TilemapMemory[] = {
+    // Stride and entry width are runtime values, so the extent is unknown.
+    {MB::LogicalArgument, 2, "", 0, MachineMemOperand::MOLoad,
+     MS::BeforeOrAfterPointer, 0, 0},
+
+    {MB::LogicalArgument, 6, "__avm_current_sprite", 0,
+     MachineMemOperand::MOLoad, MS::Constant, 0, 5},
+
+    {MB::LogicalArgument, 7, "__avm_framebuffer", 0,
+     MachineMemOperand::MOLoad, MS::Constant, 0, 1024},
+
+    {MB::LogicalArgument, 7, "__avm_framebuffer", 0,
+     MachineMemOperand::MOStore, MS::Constant, 0, 1024},
+
+    // Selected sprite data at a runtime-cached, unknown AS1 address.
+    {MB::UnknownAddressSpace, 0, "", 1,
+     MachineMemOperand::MOLoad, MS::AfterPointer, 0, 0},
+};
+
 static constexpr AVMServiceInputInfo FilledRectInputs[] = {
     {0, VK::I16, AVM::R4, PP::None, true}, // x
     {1, VK::I16, AVM::R5, PP::None, true}, // y
@@ -564,6 +597,7 @@ SERVICE(SYS_DRAW_OVERWRITE_PSEUDO, SpriteNoPtrInputs, {}, SpriteNoPtrMemory);
 SERVICE(SYS_DRAW_PLUS_MASK_PSEUDO, SpriteNoPtrInputs, {}, SpriteNoPtrMemory);
 SERVICE(SYS_DRAW_SELF_MASKED_PSEUDO, SpriteNoPtrInputs, {}, SpriteNoPtrMemory);
 SERVICE(SYS_DRAW_ERASE_PSEUDO, SpriteNoPtrInputs, {}, SpriteNoPtrMemory);
+SERVICE(SYS_DRAW_TILEMAP_PSEUDO, TilemapInputs, {}, TilemapMemory);
 SERVICE(SYS_DRAW_FILLED_RECT_WHITE_PSEUDO, FilledRectInputs, {},
         FilledRectMemory);
 SERVICE(SYS_DRAW_FILLED_RECT_BLACK_PSEUDO, FilledRectInputs, {},

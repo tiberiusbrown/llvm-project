@@ -96,6 +96,9 @@ BUILTIN(__avm_draw_plus_mask, "viiUi", "n")
 BUILTIN(__avm_draw_self_masked, "viiUi", "n")
 BUILTIN(__avm_draw_erase, "viiUi", "n")
 
+// x, y, map, rows << 8 | cols, stride, flags
+BUILTIN(__avm_draw_tilemap, "viivC*UiUiUi", "n")
+
 BUILTIN(__avm_draw_filled_rect_white, "viiUcUc", "n")
 BUILTIN(__avm_draw_filled_rect_black, "viiUcUc", "n")
 

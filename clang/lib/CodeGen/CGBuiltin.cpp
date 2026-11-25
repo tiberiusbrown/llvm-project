@@ -327,6 +327,7 @@ static Value *EmitTargetArchBuiltinExpr(CodeGenFunction *CGF,
     case AVM::BI__avm_draw_plus_mask:
     case AVM::BI__avm_draw_self_masked:
     case AVM::BI__avm_draw_erase:
+    case AVM::BI__avm_draw_tilemap:
     case AVM::BI__avm_draw_filled_rect_white:
     case AVM::BI__avm_draw_filled_rect_black:
     case AVM::BI__avm_sqrtf:
@@ -446,6 +447,9 @@ static Value *EmitTargetArchBuiltinExpr(CodeGenFunction *CGF,
         break;
       case AVM::BI__avm_draw_erase:
         ID = Intrinsic::avm_draw_erase;
+        break;
+      case AVM::BI__avm_draw_tilemap:
+        ID = Intrinsic::avm_draw_tilemap;
         break;
       case AVM::BI__avm_draw_filled_rect_white:
         ID = Intrinsic::avm_draw_filled_rect_white;
@@ -585,7 +589,8 @@ static Value *EmitTargetArchBuiltinExpr(CodeGenFunction *CGF,
       case AVM::BI__avm_draw_overwrite:
       case AVM::BI__avm_draw_plus_mask:
       case AVM::BI__avm_draw_self_masked:
-      case AVM::BI__avm_draw_erase: {
+      case AVM::BI__avm_draw_erase:
+      case AVM::BI__avm_draw_tilemap: {
         constexpr llvm::StringLiteral CurrentSpriteName("__avm_current_sprite");
         llvm::Module &M = CGF->CGM.getModule();
         llvm::ArrayType *CurrentSpriteTy =

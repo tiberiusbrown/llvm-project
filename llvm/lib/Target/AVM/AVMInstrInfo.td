@@ -844,6 +844,16 @@ def SYS_DRAW_PLUS_MASK_PSEUDO : AVMSpriteNoPtrServicePseudo;
 def SYS_DRAW_SELF_MASKED_PSEUDO : AVMSpriteNoPtrServicePseudo;
 def SYS_DRAW_ERASE_PSEUDO : AVMSpriteNoPtrServicePseudo;
 
+def SYS_DRAW_TILEMAP_PSEUDO
+    : AVMSystemServicePseudo<
+          (outs),
+          (ins GPR16:$x, GPR16:$y, GPR16:$map, GPR16:$dims, GPR16:$stride,
+               GPR16:$flags)> {
+  let hasSideEffects = 1;
+  let mayLoad = 1;
+  let mayStore = 1;
+}
+
 class AVMFilledRectServicePseudo
     : AVMSystemServicePseudo<
           (outs),

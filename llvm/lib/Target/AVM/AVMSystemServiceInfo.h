@@ -56,6 +56,8 @@ enum class AVMServiceMemorySizeKind {
   Constant,
   LogicalArgument,
   AfterPointer,
+  // The access may begin before the pointer, as a negative row stride does.
+  BeforeOrAfterPointer,
 };
 
 struct AVMServiceMemoryAccessInfo {
