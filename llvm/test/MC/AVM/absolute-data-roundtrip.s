@@ -13,3 +13,8 @@ ldm16 r0, [1]
 ldm16 r7, [0x0100]
 stm16 [0x1234], r0
 stm16 [65535], r7
+
+ldm8u r0, [0x0100]
+stm8 [0x0297], r1
+ldm16 r4, [0x03ff]
+stm16 [0x04ff], r7

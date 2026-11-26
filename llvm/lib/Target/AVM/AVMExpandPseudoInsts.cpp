@@ -884,16 +884,16 @@ public:
           continue;
         }
         case AVM::ABS_LOAD8U_PSEUDO:
-          NewOpcode = AVM::LDM8U;
+          NewOpcode = MI.getOperand(1).isImm() ? AVM::LDM8U_PAGED : AVM::LDM8U;
           break;
         case AVM::ABS_LOAD16_PSEUDO:
-          NewOpcode = AVM::LDM16;
+          NewOpcode = MI.getOperand(1).isImm() ? AVM::LDM16_PAGED : AVM::LDM16;
           break;
         case AVM::ABS_STORE8_PSEUDO:
-          NewOpcode = AVM::STM8;
+          NewOpcode = MI.getOperand(0).isImm() ? AVM::STM8_PAGED : AVM::STM8;
           break;
         case AVM::ABS_STORE16_PSEUDO:
-          NewOpcode = AVM::STM16;
+          NewOpcode = MI.getOperand(0).isImm() ? AVM::STM16_PAGED : AVM::STM16;
           break;
         case AVM::PLOAD8U_PSEUDO:
           NewOpcode = AVM::LDP8U;

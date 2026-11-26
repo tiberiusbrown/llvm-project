@@ -103,7 +103,7 @@ define void @wide_float_and_program_costs(i32 %a, i32 %b, float %x, float %y,
 ; CHECK:       Cost Model: Found an estimated cost of 31 for instruction: %fdiv = fdiv float %x, %y
 ; CHECK:       Cost Model: Found an estimated cost of 7 for instruction: %sitofp = sitofp i32 %a to float
 ; CHECK:       Cost Model: Found an estimated cost of 7 for instruction: %fptosi = fptosi float %x to i32
-; CHECK:       Cost Model: Found an estimated cost of 20 for instruction: %load = load i32, ptr addrspace(1) %program, align 1
+; CHECK:       Cost Model: Found an estimated cost of 19 for instruction: %load = load i32, ptr addrspace(1) %program, align 1
   %add32 = add i32 %a, %b
   %sub32 = sub i32 %a, %b
   %and32 = and i32 %a, %b
@@ -130,7 +130,7 @@ define void @remaining_float_costs(float %x, float %y) {
 ; CHECK:       Cost Model: Found an estimated cost of 22 for instruction: %floor = call{{.*}} float @llvm.floor.f32
 ; CHECK:       Cost Model: Found an estimated cost of 23 for instruction: %ceil = call{{.*}} float @llvm.ceil.f32
 ; CHECK:       Cost Model: Found an estimated cost of 23 for instruction: %round = call{{.*}} float @llvm.round.f32
-; CHECK:       Cost Model: Found an estimated cost of 8 for instruction: %class = call{{.*}} i1 @llvm.is.fpclass.f32
+; CHECK:       Cost Model: Found an estimated cost of 7 for instruction: %class = call{{.*}} i1 @llvm.is.fpclass.f32
 ; SIZE-LABEL: Cost Model: Found an estimated cost of 2 for instruction: %neg = fneg float %x
 ; SIZE:       Cost Model: Found an estimated cost of 2 for instruction: %rem = frem float %x, %y
 ; SIZE:       Cost Model: Found an estimated cost of 2 for instruction: %sqrt = call{{.*}} float @llvm.sqrt.f32
@@ -222,7 +222,7 @@ define void @helper_and_cast_costs(i32 %a, i32 %b, i64 %wide0, i64 %wide1,
 ; CHECK:       Cost Model: Found an estimated cost of 18 for instruction: %shift64 = shl i64 %wide0, %wide1
 ; CHECK:       Cost Model: Found an estimated cost of 2 for instruction: %zext = zext i8 %byte to i16
 ; CHECK:       Cost Model: Found an estimated cost of 2 for instruction: %sext = sext i8 %byte to i16
-; CHECK:       Cost Model: Found an estimated cost of 2 for instruction: %bool = zext i1 %condition to i16
+; CHECK:       Cost Model: Found an estimated cost of 3 for instruction: %bool = zext i1 %condition to i16
 ; SIZE-LABEL: Cost Model: Found an estimated cost of 10 for instruction: %mul32 = mul i32 %a, %b
 ; SIZE:       Cost Model: Found an estimated cost of 9 for instruction: %shift32 = shl i32 %a, %b
 ; SIZE:       Cost Model: Found an estimated cost of 16 for instruction: %mul64 = mul i64 %wide0, %wide1

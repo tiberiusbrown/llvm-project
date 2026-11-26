@@ -11,6 +11,7 @@
 #include "AVMTargetObjectFile.h"
 #include "llvm/Analysis/TargetTransformInfo.h"
 #include "llvm/Analysis/ValueTracking.h"
+#include "llvm/BinaryFormat/AVM.h"
 #include "llvm/CodeGen/BasicTTIImpl.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/GlobalAlias.h"
@@ -61,6 +62,20 @@ class AVMTTIImpl final : public BasicTTIImplBase<AVMTTIImpl> {
       return true;
     return GV->getAddressSpace() == 0 && GV->hasSection() &&
            GV->getSection().starts_with(".flash");
+  }
+
+  static bool isLiteralPagedSRAMAccess(const Instruction *I) {
+    const Value *Pointer = nullptr;
+    if (const auto *Load = dyn_cast_or_null<LoadInst>(I))
+      Pointer = Load->getPointerOperand();
+    else if (const auto *Store = dyn_cast_or_null<StoreInst>(I))
+      Pointer = Store->getPointerOperand();
+    const auto *Cast = dyn_cast_or_null<Operator>(Pointer);
+    if (!Cast || Cast->getOpcode() != Instruction::IntToPtr)
+      return false;
+    const auto *Address = dyn_cast<ConstantInt>(Cast->getOperand(0));
+    return Address && AVM::isPagedSRAMAddress(
+                          Address->getValue().zextOrTrunc(16).getZExtValue());
   }
 
   // The measured flash-window load of an element type, or nothing when the
@@ -638,6 +653,18 @@ public:
       if (Src->getPointerAddressSpace() == 1)
         return getPointer24LoadCost(isFlashWindowLoad(I), CostKind);
       Src = Type::getInt16Ty(Src->getContext());
+    }
+    if (AddressSpace == 0 && (Src->isIntegerTy(8) || Src->isIntegerTy(16)) &&
+        isLiteralPagedSRAMAccess(I)) {
+      const bool IsByte = Src->isIntegerTy(8);
+      const bool IsLoad = Opcode == Instruction::Load;
+      if (CostKind == TTI::TCK_CodeSize)
+        return encodedBytes(IsLoad ? (IsByte ? AVM::LDM8U_PAGED : AVM::LDM16_PAGED)
+                                   : (IsByte ? AVM::STM8_PAGED : AVM::STM16_PAGED));
+      using AVM::AVMCostKind;
+      return normalizedCycles(AVM::getFixedCycles(
+          IsLoad ? (IsByte ? AVMCostKind::Ldm8UPaged : AVMCostKind::Ldm16Paged)
+                 : (IsByte ? AVMCostKind::Stm8Paged : AVMCostKind::Stm16Paged)));
     }
     if (CostKind == TTI::TCK_CodeSize) {
       if (AddressSpace == 0 &&

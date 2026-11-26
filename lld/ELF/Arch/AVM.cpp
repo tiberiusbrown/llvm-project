@@ -12,6 +12,7 @@
 #include "SymbolTable.h"
 #include "Symbols.h"
 #include "Target.h"
+#include "llvm/BinaryFormat/AVM.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/Support/Endian.h"
@@ -27,11 +28,11 @@ namespace {
 static uint64_t findOriginalSymbolOffset(const RelaxAux &aux,
                                          const Defined *d);
 
-class AVM final : public TargetInfo {
+class AVMTarget final : public TargetInfo {
   mutable DenseMap<const InputSection *, SmallVector<std::pair<uint64_t, uint64_t>, 8>>
       relaxedOffsets;
 public:
-  explicit AVM(Ctx &Ctx) : TargetInfo(Ctx) {
+  explicit AVMTarget(Ctx &Ctx) : TargetInfo(Ctx) {
     defaultMaxPageSize = 0x100;
     defaultCommonPageSize = 0x100;
   }
@@ -62,6 +63,7 @@ public:
     case R_AVM_PCREL8:
       return 1;
     case R_AVM_DATA16:
+    case R_AVM_PAGED_SRAM:
     case R_AVM_PROG_LO16:
     case R_AVM_PCREL16:
       return 2;
@@ -70,6 +72,7 @@ public:
     case R_AVM_DEBUG24:
       return 3;
     case R_AVM_32:
+    case R_AVM_RELAX_DATA16:
       return 4;
     default:
       return 0;
@@ -144,17 +147,18 @@ public:
     if (!defined || !defined->section)
       return;
 
-    uint64_t required =
-        type == R_AVM_DATA16 ? SHF_AVM_DATASPACE : SHF_AVM_PROGSPACE;
+    const bool isData = type == R_AVM_DATA16 || type == R_AVM_RELAX_DATA16 ||
+                        type == R_AVM_PAGED_SRAM;
+    uint64_t required = isData ? SHF_AVM_DATASPACE : SHF_AVM_PROGSPACE;
     uint64_t flags = defined->section->flags;
     if ((flags & (SHF_AVM_PROGSPACE | SHF_AVM_DATASPACE)) == 0 ||
         flags & required)
       return;
-    if (type == R_AVM_DATA16 && (flags & SHF_AVM_PROGSPACE) &&
+    if (isData && (flags & SHF_AVM_PROGSPACE) &&
         isTypeidAliasTarget(sym))
       return;
     Err(ctx) << "AVM relocation " << type << " against symbol '" << &sym
-             << "' requires a " << (type == R_AVM_DATA16 ? "data" : "program")
+             << "' requires a " << (isData ? "data" : "program")
              << "-space symbol";
   }
 
@@ -168,6 +172,8 @@ public:
       // relaxation pass can validate and consume them.
       return R_RELAX_HINT;
     case R_AVM_DATA16:
+    case R_AVM_RELAX_DATA16:
+    case R_AVM_PAGED_SRAM:
     case R_AVM_PROG24:
     case R_AVM_PROG_LO16:
     case R_AVM_PROG_HI8:
@@ -192,9 +198,21 @@ public:
     case R_AVM_NONE:
     case R_AVM_RELAX:
       return;
+    case R_AVM_RELAX_DATA16:
+      Loc += 2;
+      [[fallthrough]];
     case R_AVM_DATA16:
       checkUInt(ctx, Loc, Val, 16, Rel);
       write16le(Loc, Val);
+      return;
+    case R_AVM_PAGED_SRAM:
+      if (!llvm::AVM::isPagedSRAMAddress(Val)) {
+        Err(ctx) << getErrorLoc(ctx, Loc)
+                 << "AVM paged SRAM address is outside 0x0100-0x04ff";
+        return;
+      }
+      Loc[0] = (Loc[0] & 0xfc) | llvm::AVM::pagedSRAMPage(Val);
+      Loc[1] = Val & 0xff;
       return;
     case R_AVM_PROG24:
     case R_AVM_DEBUG24:
@@ -245,12 +263,26 @@ enum AVMRelaxKind : uint8_t {
   AVMRelaxJmp,
   AVMRelaxCall,
   AVMRelaxCond,
+  AVMRelaxData,
 };
 
-static AVMRelaxKind getRelaxKind(ArrayRef<uint8_t> content, uint64_t offset,
+static bool isRelaxCandidate(const Relocation &rel) {
+  return rel.type == R_AVM_RELAX || rel.type == R_AVM_RELAX_DATA16;
+}
+
+static AVMRelaxKind getRelaxKind(ArrayRef<uint8_t> content,
+                                 const Relocation &rel,
                                  uint64_t &size) {
+  const uint64_t offset = rel.offset;
   if (offset >= content.size())
     return AVMRelaxNone;
+  if (rel.type == R_AVM_RELAX_DATA16) {
+    size = 4;
+    if (content[offset] == 0xf0 && offset + 1 < content.size() &&
+        content[offset + 1] >= 0x40 && content[offset + 1] <= 0x5f)
+      return AVMRelaxData;
+    return AVMRelaxNone;
+  }
   switch (content[offset]) {
   case 0xe2:
     size = 4;
@@ -315,9 +347,7 @@ static void initAVMRelaxation(Ctx &ctx) {
   SmallVector<InputSection *, 0> storage;
   for (OutputSection *osec : ctx.outputSections) {
     for (InputSection *sec : getInputSections(*osec, storage)) {
-      if (!llvm::any_of(sec->relocs(), [](const Relocation &r) {
-            return r.type == R_AVM_RELAX;
-          }))
+      if (!llvm::any_of(sec->relocs(), isRelaxCandidate))
         continue;
       sec->relaxAux = make<RelaxAux>();
       const size_t n = sec->relocs().size();
@@ -369,19 +399,21 @@ static bool validateAVMRelaxation(Ctx &ctx, InputSection &sec) {
   SmallVector<std::pair<uint64_t, uint64_t>, 0> ranges;
   bool valid = true;
   for (auto [i, marker] : llvm::enumerate(relocs)) {
-    if (marker.type != R_AVM_RELAX)
+    if (!isRelaxCandidate(marker))
       continue;
-    if (!marker.sym->getName().empty() || marker.addend != 0) {
+    if (marker.type == R_AVM_RELAX &&
+        (!marker.sym->getName().empty() || marker.addend != 0)) {
       Err(ctx) << sec.getLocation(marker.offset)
                << ": R_AVM_RELAX must use symbol zero and addend zero";
       valid = false;
       continue;
     }
     uint64_t size = 0;
-    AVMRelaxKind kind = getRelaxKind(content, marker.offset, size);
+    AVMRelaxKind kind = getRelaxKind(content, marker, size);
     if (kind == AVMRelaxNone) {
       Err(ctx) << sec.getLocation(marker.offset)
-               << ": R_AVM_RELAX is not attached to a supported AVM sequence";
+               << ": " << marker.type
+               << " is not attached to a supported AVM sequence";
       valid = false;
       continue;
     }
@@ -389,6 +421,11 @@ static bool validateAVMRelaxation(Ctx &ctx, InputSection &sec) {
       Err(ctx) << sec.getLocation(marker.offset)
                << ": truncated AVM relaxation sequence";
       valid = false;
+      continue;
+    }
+    ranges.push_back({marker.offset, marker.offset + size});
+    if (kind == AVMRelaxData) {
+      aux.relocPairs[i] = i;
       continue;
     }
     const uint64_t farOffset = marker.offset + (kind == AVMRelaxCond ? 3 : 1);
@@ -401,18 +438,23 @@ static bool validateAVMRelaxation(Ctx &ctx, InputSection &sec) {
     }
     unsigned farCount = 0;
     uint32_t farIndex = UINT32_MAX;
-    for (auto [j, r] : llvm::enumerate(relocs)) {
+    auto first = llvm::lower_bound(relocs, marker.offset,
+                                  [](const Relocation &r, uint64_t offset) {
+                                    return r.offset < offset;
+                                  });
+    for (auto it = first;
+         it != relocs.end() && it->offset < marker.offset + size; ++it) {
+      const Relocation &r = *it;
       if (r.type != R_AVM_FAR24)
         continue;
-      if (r.offset >= marker.offset && r.offset < marker.offset + size &&
-          r.offset != farOffset) {
+      if (r.offset != farOffset) {
         Err(ctx) << sec.getLocation(r.offset)
                  << ": R_AVM_FAR24 is at the wrong AVM relaxation field";
         valid = false;
       }
       if (r.offset == farOffset) {
         ++farCount;
-        farIndex = j;
+        farIndex = it - relocs.begin();
       }
     }
     if (farCount != 1) {
@@ -421,7 +463,6 @@ static bool validateAVMRelaxation(Ctx &ctx, InputSection &sec) {
       valid = false;
       continue;
     }
-    ranges.push_back({marker.offset, marker.offset + size});
     aux.relocPairs[i] = farIndex;
   }
   llvm::sort(ranges);
@@ -442,6 +483,8 @@ static uint8_t chooseAVMForm(Ctx &ctx, const InputSection &sec,
                              AVMRelaxKind kind, uint64_t currentSize,
                              uint64_t p) {
   uint64_t target = far.sym->getVA(ctx, far.addend);
+  if (kind == AVMRelaxData)
+    return llvm::AVM::isPagedSRAMAddress(target) ? 3 : 4;
   const Defined *d = dyn_cast<Defined>(far.sym);
   const uint64_t original = d ? findOriginalSymbolOffset(aux, d) : UINT64_MAX;
 
@@ -455,11 +498,11 @@ static uint8_t chooseAVMForm(Ctx &ctx, const InputSection &sec,
 
     uint64_t removed = 0;
     for (auto [i, r] : llvm::enumerate(relocs)) {
-      if (r.type != R_AVM_RELAX ||
+      if (!isRelaxCandidate(r) ||
           r.offset >= static_cast<uint64_t>(targetOffset))
         continue;
       uint64_t size = 0;
-      getRelaxKind(sec.content(), r.offset, size);
+      getRelaxKind(sec.content(), r, size);
       uint64_t state = aux.relocStates[i] ? aux.relocStates[i] : size;
       if (r.offset == marker.offset)
         state = finalSize;
@@ -495,7 +538,7 @@ static uint8_t chooseAVMForm(Ctx &ctx, const InputSection &sec,
   }
 }
 
-bool AVM::relaxOnce(int pass) const {
+bool AVMTarget::relaxOnce(int pass) const {
   // LLD normally copies raw input relocations for --emit-relocs. Preserve the
   // maximal form in that mode rather than emit stale relocations for a
   // shortened instruction.
@@ -528,7 +571,7 @@ bool AVM::relaxOnce(int pass) const {
             a.d->value = a.offset - delta;
         }
         uint32_t &cur = aux.relocDeltas[i];
-        if (marker.type != R_AVM_RELAX || aux.relocPairs[i] == UINT32_MAX) {
+        if (aux.relocPairs[i] == UINT32_MAX) {
           if (cur != delta) {
             cur = delta;
             changed = true;
@@ -537,7 +580,7 @@ bool AVM::relaxOnce(int pass) const {
         }
         uint64_t initialSize = 0;
         AVMRelaxKind kind =
-            getRelaxKind(sec->content(), marker.offset, initialSize);
+            getRelaxKind(sec->content(), marker, initialSize);
         const Relocation &far = relocs[aux.relocPairs[i]];
         const uint8_t selected = chooseAVMForm(
             ctx, *sec, aux, marker, far, relocs, kind, initialSize,
@@ -565,7 +608,7 @@ bool AVM::relaxOnce(int pass) const {
   return changed;
 }
 
-void AVM::finalizeRelax(int) const {
+void AVMTarget::finalizeRelax(int) const {
   if (!ctx.arg.relax)
     return;
   SmallVector<InputSection *, 0> storage;
@@ -586,7 +629,7 @@ void AVM::finalizeRelax(int) const {
         if (!aux.relocStates[i])
           continue;
         uint64_t originalSize = 0;
-        getRelaxKind(old, marker.offset, originalSize);
+        getRelaxKind(old, marker, originalSize);
         removed += originalSize - aux.relocStates[i];
         offsets.push_back({marker.offset + originalSize, removed});
       }
@@ -598,11 +641,22 @@ void AVM::finalizeRelax(int) const {
         if (!aux.relocStates[i])
           continue;
         uint64_t initialSize = 0;
-        AVMRelaxKind kind = getRelaxKind(old, marker.offset, initialSize);
+        AVMRelaxKind kind = getRelaxKind(old, marker, initialSize);
         memcpy(p, old.data() + offset, marker.offset - offset);
         p += marker.offset - offset;
         const uint8_t finalSize = aux.relocStates[i];
         switch (kind) {
+        case AVMRelaxData:
+          if (finalSize == 3) {
+            const uint8_t secondary = old[marker.offset + 1];
+            p[0] = 0xf0;
+            p[1] = llvm::AVM::pagedSRAMSecondary((secondary - 0x40) >> 3,
+                                                secondary & 7, 0x0100);
+            p[2] = 0;
+          } else {
+            memcpy(p, old.data() + marker.offset, 4);
+          }
+          break;
         case AVMRelaxJmp:
           if (finalSize == 2) {
             p[0] = 0xd4;
@@ -643,6 +697,11 @@ void AVM::finalizeRelax(int) const {
         }
         p += finalSize;
         offset = marker.offset + initialSize;
+        if (kind == AVMRelaxData) {
+          aux.relocTypes[i] =
+              finalSize == 3 ? R_AVM_PAGED_SRAM : R_AVM_RELAX_DATA16;
+          continue;
+        }
         const uint32_t farIndex = aux.relocPairs[i];
         aux.relocTypes[i] = R_AVM_NONE;
         aux.relocTypes[farIndex] =
@@ -662,7 +721,7 @@ void AVM::finalizeRelax(int) const {
           if (!aux.relocStates[i] || marker.offset >= targetOffset)
             continue;
           uint64_t initialSize = 0;
-          getRelaxKind(old, marker.offset, initialSize);
+          getRelaxKind(old, marker, initialSize);
           removed += initialSize - aux.relocStates[i];
         }
         return removed;
@@ -681,7 +740,11 @@ void AVM::finalizeRelax(int) const {
         if (!aux.relocStates[i])
           continue;
         uint64_t initialSize = 0;
-        AVMRelaxKind kind = getRelaxKind(old, marker.offset, initialSize);
+        AVMRelaxKind kind = getRelaxKind(old, marker, initialSize);
+        if (kind == AVMRelaxData) {
+          fieldOffsets[i] = aux.relocStates[i] == 3 ? 1 : 0;
+          continue;
+        }
         fieldOffsets[aux.relocPairs[i]] =
             aux.relocStates[i] == initialSize
                 ? (kind == AVMRelaxCond ? 3 : 1)
@@ -704,4 +767,4 @@ void AVM::finalizeRelax(int) const {
 }
 } // namespace
 
-void elf::setAVMTargetInfo(Ctx &Ctx) { Ctx.target.reset(new AVM(Ctx)); }
+void elf::setAVMTargetInfo(Ctx &Ctx) { Ctx.target.reset(new AVMTarget(Ctx)); }

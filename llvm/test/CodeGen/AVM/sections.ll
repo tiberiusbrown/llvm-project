@@ -20,4 +20,4 @@ define i16 @read_ordinary() {
 ; CHECK: SHF_AVM_DATASPACE
 ; CHECK: Name: .rodata
 ; CHECK: SHF_AVM_PROGSPACE
-; CHECK: R_AVM_DATA16 ordinary 0x0
+; CHECK: R_AVM_RELAX_DATA16 ordinary 0x0

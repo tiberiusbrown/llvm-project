@@ -3,6 +3,7 @@
 #include "TargetInfo/AVMTargetInfo.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/ADT/APFloat.h"
+#include "llvm/BinaryFormat/AVM.h"
 #include "llvm/Support/Error.h"
 #include "llvm/MC/MCExpr.h"
 #include "llvm/MC/MCSectionELF.h"
@@ -381,7 +382,8 @@ class AVMAsmParser final : public MCTargetAsmParser {
     return false;
   }
 
-  bool parseAbsoluteDataInstruction(unsigned Opcode, bool IsStore,
+  bool parseAbsoluteDataInstruction(unsigned Opcode, unsigned PagedOpcode,
+                                    bool IsStore,
                                     StringRef Name, SMLoc NameLoc,
                                     OperandVector &Operands) {
     MCRegister Reg;
@@ -395,6 +397,12 @@ class AVMAsmParser final : public MCTargetAsmParser {
       if (parseAbsoluteDataReg(Reg) || Parser.parseComma() ||
           parseAbsoluteDataAddress(Expr, ExprLoc))
         return true;
+    }
+    int64_t Address;
+    if (Expr->evaluateAsAbsolute(Address)) {
+      Expr = MCConstantExpr::create(Address, getContext());
+      if (AVM::isPagedSRAMAddress(Address))
+        Opcode = PagedOpcode;
     }
     MCInst Inst;
     Inst.setOpcode(Opcode);
@@ -1474,17 +1482,17 @@ public:
           AVM::ST16, AVM::GPST16_POST, AVM::DPST16, true, Name,
           NameLoc, Operands, AVM::F5ST16, AVM::F7ST16_POST);
     if (Lower == "ldm8u")
-      return parseAbsoluteDataInstruction(AVM::LDM8U, false, Name, NameLoc,
-                                          Operands);
+      return parseAbsoluteDataInstruction(AVM::LDM8U, AVM::LDM8U_PAGED, false,
+                                          Name, NameLoc, Operands);
     if (Lower == "stm8")
-      return parseAbsoluteDataInstruction(AVM::STM8, true, Name, NameLoc,
-                                          Operands);
+      return parseAbsoluteDataInstruction(AVM::STM8, AVM::STM8_PAGED, true,
+                                          Name, NameLoc, Operands);
     if (Lower == "ldm16")
-      return parseAbsoluteDataInstruction(AVM::LDM16, false, Name, NameLoc,
-                                          Operands);
+      return parseAbsoluteDataInstruction(AVM::LDM16, AVM::LDM16_PAGED, false,
+                                          Name, NameLoc, Operands);
     if (Lower == "stm16")
-      return parseAbsoluteDataInstruction(AVM::STM16, true, Name, NameLoc,
-                                          Operands);
+      return parseAbsoluteDataInstruction(AVM::STM16, AVM::STM16_PAGED, true,
+                                          Name, NameLoc, Operands);
     if (Lower == "ldp8u")
       return parseProgramLoad(AVM::LDP8U, AVM::LDP8U_POST, false, Name,
                               NameLoc, Operands);

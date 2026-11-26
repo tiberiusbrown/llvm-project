@@ -1,4 +1,4 @@
-# RUN: llvm-mc -triple=avm -disassemble < %s 2>&1 | FileCheck %s
+# RUN: sed -n '/^0x/s/.*/[&]/p' %s | not llvm-mc -triple=avm --disassemble 2>&1 | FileCheck %s
 
 0xfb 0x80
 0xfb 0x81
@@ -384,5 +384,6 @@
 0xfd 0xfd
 0xfd 0xfe
 0xfd 0xff
-# CHECK-COUNT-342: warning: invalid instruction encoding
+# CHECK-COUNT-384: warning: invalid instruction encoding
 # Invalid FF resynchronization consumes its secondary byte in ABI 2.
+# CHECK-NOT: warning: invalid instruction encoding

@@ -179,3 +179,18 @@ define void @small_memset(ptr %dst, i8 %value) {
   call void @llvm.memset.p0.i16(ptr align 1 %dst, i8 %value, i16 4, i1 false)
   ret void
 }
+
+define i16 @load_absolute_sram() {
+; CHECK-LABEL: load_absolute_sram:
+; CHECK: ldm8u r4, [663]
+  %value = load volatile i8, ptr inttoptr (i16 663 to ptr), align 1
+  %wide = zext i8 %value to i16
+  ret i16 %wide
+}
+
+define void @store_absolute_sram(i16 %value) {
+; CHECK-LABEL: store_absolute_sram:
+; CHECK: stm16 [1023], r4
+  store volatile i16 %value, ptr inttoptr (i16 1023 to ptr), align 1
+  ret void
+}

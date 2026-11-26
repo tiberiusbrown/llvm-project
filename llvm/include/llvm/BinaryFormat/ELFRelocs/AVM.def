@@ -17,3 +17,7 @@ ELF_RELOC(R_AVM_RELAX,      8)
 ELF_RELOC(R_AVM_32,         9)
 // Unqualified 24-bit DWARF address, which may refer to either address space.
 ELF_RELOC(R_AVM_DEBUG24,    10)
+// Two-byte secondary/low-address field of a relaxed absolute SRAM access.
+ELF_RELOC(R_AVM_PAGED_SRAM, 11)
+// Four-byte absolute instruction with a 16-bit address at offset two.
+ELF_RELOC(R_AVM_RELAX_DATA16, 12)

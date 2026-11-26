@@ -1277,14 +1277,38 @@ unsigned AVMInstrInfo::getInstrLatency(const InstrItineraryData *ItinData,
     return Fixed(AVMCostKind::LdSp16Cold);
   case AVM::STSP16:
     return Fixed(AVMCostKind::StSp16Cold);
+  case AVM::ABS_LOAD8U_PSEUDO:
+    if (MI.getOperand(1).isImm())
+      return Fixed(AVMCostKind::Ldm8UPaged);
+    [[fallthrough]];
   case AVM::LDM8U:
     return Fixed(AVMCostKind::Ldm8U);
+  case AVM::LDM8U_PAGED:
+    return Fixed(AVMCostKind::Ldm8UPaged);
+  case AVM::ABS_STORE8_PSEUDO:
+    if (MI.getOperand(0).isImm())
+      return Fixed(AVMCostKind::Stm8Paged);
+    [[fallthrough]];
   case AVM::STM8:
     return Fixed(AVMCostKind::Stm8);
+  case AVM::STM8_PAGED:
+    return Fixed(AVMCostKind::Stm8Paged);
+  case AVM::ABS_LOAD16_PSEUDO:
+    if (MI.getOperand(1).isImm())
+      return Fixed(AVMCostKind::Ldm16Paged);
+    [[fallthrough]];
   case AVM::LDM16:
     return Fixed(AVMCostKind::Ldm16);
+  case AVM::LDM16_PAGED:
+    return Fixed(AVMCostKind::Ldm16Paged);
+  case AVM::ABS_STORE16_PSEUDO:
+    if (MI.getOperand(0).isImm())
+      return Fixed(AVMCostKind::Stm16Paged);
+    [[fallthrough]];
   case AVM::STM16:
     return Fixed(AVMCostKind::Stm16);
+  case AVM::STM16_PAGED:
+    return Fixed(AVMCostKind::Stm16Paged);
   case AVM::LD32:
     return Fixed(AVMCostKind::Ld32);
   case AVM::ST32:

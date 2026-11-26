@@ -14,6 +14,7 @@ enum Fixups : unsigned {
   fixup_avm_prog_lo16,
   fixup_avm_prog_hi8,
   fixup_avm_relax,
+  fixup_avm_relax_data16,
   LastTargetFixupKind,
   NumTargetFixupKinds = LastTargetFixupKind - FirstTargetFixupKind
 };

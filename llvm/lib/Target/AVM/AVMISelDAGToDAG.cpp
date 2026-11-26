@@ -7,6 +7,7 @@
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallSet.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/BinaryFormat/AVM.h"
 #include "llvm/CodeGen/FunctionLoweringInfo.h"
 #include "llvm/CodeGen/PseudoSourceValue.h"
 #include "llvm/CodeGen/SelectionDAG.h"
@@ -1059,7 +1060,14 @@ private:
     return true;
   }
 
-  bool matchDataSymbol(SDValue Address, SDValue &Symbol) {
+  bool matchAbsoluteDataAddress(SDValue Address, SDValue &Operand) {
+    if (const auto *Imm = dyn_cast<ConstantSDNode>(Address)) {
+      if (!AVM::isPagedSRAMAddress(Imm->getZExtValue()))
+        return false;
+      Operand = CurDAG->getTargetConstant(Imm->getZExtValue(), SDLoc(Address),
+                                          MVT::i16);
+      return true;
+    }
     int64_t ExtraOffset = 0;
     if (Address.getOpcode() == ISD::ADD) {
       const auto *Offset = dyn_cast<ConstantSDNode>(Address.getOperand(1));
@@ -1073,7 +1081,7 @@ private:
     const auto *GA = dyn_cast<GlobalAddressSDNode>(Address.getOperand(0));
     if (!GA)
       return false;
-    Symbol = CurDAG->getTargetGlobalAddress(
+    Operand = CurDAG->getTargetGlobalAddress(
         GA->getGlobal(), SDLoc(Address), MVT::i16,
         GA->getOffset() + ExtraOffset, GA->getTargetFlags());
     return true;
@@ -1284,7 +1292,7 @@ private:
     int64_t Displacement;
 
     if (!IsPair && Load->getAddressingMode() == ISD::UNINDEXED &&
-        matchDataSymbol(Address, Symbol)) {
+        matchAbsoluteDataAddress(Address, Symbol)) {
       Opcode = IsByte ? AVM::ABS_LOAD8U_PSEUDO : AVM::ABS_LOAD16_PSEUDO;
       ResultVTs = {MVT::i16, MVT::Other};
       Ops = {Symbol, Load->getChain()};
@@ -1444,7 +1452,7 @@ private:
     SDValue Base;
     int64_t Displacement;
     if (!IsPair && Store->getAddressingMode() == ISD::UNINDEXED &&
-        matchDataSymbol(Address, Symbol)) {
+        matchAbsoluteDataAddress(Address, Symbol)) {
       Opcode = IsByte ? AVM::ABS_STORE8_PSEUDO : AVM::ABS_STORE16_PSEUDO;
       ResultVTs = {MVT::Other};
       Ops = {Symbol, StoredValue, Store->getChain()};

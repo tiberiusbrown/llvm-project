@@ -1,6 +1,5 @@
-# RUN: llvm-mc -triple=avm --disassemble < %S/Inputs/general-pointer-reserved.txt 2>&1 | FileCheck %s
+# RUN: sed -n '/^0x/s/.*/[&]/p' %S/Inputs/general-pointer-reserved.txt | not llvm-mc -triple=avm --disassemble 2>&1 | FileCheck %s
 
-# All F0 6e-ff secondaries are reserved and consume no operand byte. The
-# standalone EC byte in the exhaustive stream is now a valid two-byte form;
-# ED and EE also begin valid three-byte forms.
-# CHECK-COUNT-130: warning: invalid instruction encoding
+# F0 6e-7f are reserved.
+# CHECK-COUNT-18: warning: invalid instruction encoding
+# CHECK-NOT: warning: invalid instruction encoding

@@ -290,27 +290,29 @@ public:
         Size = 3;
         return Success;
       }
-      if (Secondary >= 0x40 && Secondary <= 0x5f) {
-        if (Bytes.size() < 4)
+      const bool Paged = Secondary >= 0x80;
+      if (Paged || (Secondary >= 0x40 && Secondary <= 0x5f)) {
+        const unsigned Length = Paged ? 3 : 4;
+        if (Bytes.size() < Length)
           return Fail;
-        if (Secondary <= 0x47)
-          MI.setOpcode(AVM::LDM8U);
-        else if (Secondary <= 0x4f)
-          MI.setOpcode(AVM::STM8);
-        else if (Secondary <= 0x57)
-          MI.setOpcode(AVM::LDM16);
-        else
-          MI.setOpcode(AVM::STM16);
-        const MCRegister Reg = static_cast<MCRegister>(AVM::R0 + (Secondary & 7));
-        const int64_t Address = Bytes[2] | (uint16_t(Bytes[3]) << 8);
-        if ((Secondary >= 0x48 && Secondary <= 0x4f) || Secondary >= 0x58) {
+        constexpr unsigned FullOpcodes[] = {AVM::LDM8U, AVM::STM8, AVM::LDM16,
+                                            AVM::STM16};
+        constexpr unsigned PagedOpcodes[] = {AVM::LDM8U_PAGED, AVM::STM8_PAGED,
+                                             AVM::LDM16_PAGED, AVM::STM16_PAGED};
+        const unsigned Kind = (Secondary >> (Paged ? 5 : 3)) & 3;
+        MI.setOpcode(Paged ? PagedOpcodes[Kind] : FullOpcodes[Kind]);
+        const unsigned RegIndex = (Secondary >> (Paged ? 2 : 0)) & 7;
+        const MCRegister Reg = static_cast<MCRegister>(AVM::R0 + RegIndex);
+        const unsigned Page = Paged ? (Secondary & 3) + 1 : Bytes[3];
+        const int64_t Address = Bytes[2] | (Page << 8);
+        if (Kind & 1) {
           MI.addOperand(MCOperand::createImm(Address));
           MI.addOperand(MCOperand::createReg(Reg));
         } else {
           MI.addOperand(MCOperand::createReg(Reg));
           MI.addOperand(MCOperand::createImm(Address));
         }
-        Size = 4;
+        Size = Length;
         return Success;
       }
       if (Secondary > 0x3f) {

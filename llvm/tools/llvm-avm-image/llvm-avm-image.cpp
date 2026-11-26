@@ -78,7 +78,6 @@ constexpr uint32_t AVMDataSpace = 0x20000000;
 constexpr uint32_t FlashWindowStart = 0x0b00;
 constexpr uint32_t FlashWindowSize = 0xf500;
 constexpr uint32_t FlashImageDelta = 0x0600;
-constexpr uint8_t RuntimeVersion = 4;
 constexpr uint32_t CrashInfoOffset = 0x0f;
 // AVD1 layout constants, shared with the guest reader in runtime/lib.
 constexpr uint32_t CrashHeaderSize = 12;
@@ -1821,7 +1820,7 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
   SmallVector<uint8_t, 0> Image(*FileSize, 0xff);
   std::fill(Image.begin(), Image.begin() + HeaderSize, 0);
   Image[0] = 0x41; Image[1] = 0x56; Image[2] = 0x4d; Image[3] = 0x01;
-  Image[4] = RuntimeVersion;
+  Image[4] = AVM::RuntimeVersion;
   write24(Image, 5, H.e_entry);
   write16le(Image.data() + 8, DataSize);
   write16le(Image.data() + 10, SaveSize);

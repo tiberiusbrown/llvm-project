@@ -4,7 +4,7 @@ import sys
 
 path, expected = sys.argv[1], sys.argv[2]
 image = open(path, "rb").read()
-assert image[4] == 4
+assert image[4] == 5
 trap = image[12] | image[13] << 8 | image[14] << 16
 if expected == "none":
     assert trap == 0, trap

@@ -125,8 +125,7 @@ define i32 @biased_byte_times_257(i32 %index) {
 ; Generalize to a different narrow range and to 2^k - 1 constants.
 define i32 @signed_seven_bits_times_1023(i7 %index) {
 ; NARROW-LABEL: signed_seven_bits_times_1023:
-; NARROW: lsl16i {{r[4-7]}}, 10
-; NARROW: sub
+; NARROW: mul16
 ; NARROW: ret
   %wide = sext i7 %index to i32
   %product = mul i32 %wide, 1023

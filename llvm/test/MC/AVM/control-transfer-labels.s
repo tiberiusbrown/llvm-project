@@ -1,5 +1,5 @@
 # RUN: llvm-mc -triple=avm -filetype=obj %s -o %t.o
-# RUN: llvm-objdump -d --triple=avm %t.o | FileCheck %s
+# RUN: llvm-readobj -r %t.o | FileCheck %s
 
 jmp16 forward
 .byte 0
@@ -15,7 +15,8 @@ low:
 .zero 32765
 call16 low
 
-# CHECK: e0 01 00{{ *}}jmp16{{ *}}1
-# CHECK: e1 fc ff{{ *}}call16{{ *}}-4
-# CHECK: e0 ff 7f{{ *}}jmp16{{ *}}32767
-# CHECK: e1 00 80{{ *}}call16{{ *}}-32768
+# Symbolic targets remain relocatable when an intervening instruction shrinks.
+# CHECK: 0x1 R_AVM_PCREL16 .text 0x4
+# CHECK-NEXT: 0x6 R_AVM_PCREL16 .text 0x4
+# CHECK-NEXT: 0x8001 R_AVM_PCREL16 .text 0x10002
+# CHECK-NEXT: 0x18000 R_AVM_PCREL16 .text 0x10002

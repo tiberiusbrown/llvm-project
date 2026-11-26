@@ -406,16 +406,14 @@ class AVMCompactStackLoadInst<string Asm>
   let Uses = [SP];
 }
 
-// These cold-page absolute data-space forms are MC-only.  The encoder emits
-// the F0 prefix, family secondary byte, explicit ISA register index, and a
-// DATA16 address field; they carry no code-generation metadata.
-class AVMAbsoluteDataLoadInst<string Asm>
-    : AVMInst<Asm, 4, (ins AVMDataAddr16:$addr)> {
+// Symbolic absolute addresses use the full form until link-time relaxation.
+class AVMAbsoluteDataLoadInst<string Asm, int Size = 4>
+    : AVMInst<Asm, Size, (ins AVMDataAddr16:$addr)> {
   let OutOperandList = (outs AVMAbsoluteDataReg:$reg);
   let mayLoad = 1;
 }
-class AVMAbsoluteDataStoreInst<string Asm>
-    : AVMInst<Asm, 4, (ins AVMDataAddr16:$addr, AVMAbsoluteDataReg:$reg)> {
+class AVMAbsoluteDataStoreInst<string Asm, int Size = 4>
+    : AVMInst<Asm, Size, (ins AVMDataAddr16:$addr, AVMAbsoluteDataReg:$reg)> {
   let mayStore = 1;
 }
 
@@ -1576,6 +1574,10 @@ def LDM8U : AVMAbsoluteDataLoadInst<"ldm8u $reg, [$addr]">;
 def STM8 : AVMAbsoluteDataStoreInst<"stm8 [$addr], $reg">;
 def LDM16 : AVMAbsoluteDataLoadInst<"ldm16 $reg, [$addr]">;
 def STM16 : AVMAbsoluteDataStoreInst<"stm16 [$addr], $reg">;
+def LDM8U_PAGED : AVMAbsoluteDataLoadInst<"ldm8u $reg, [$addr]", 3>;
+def STM8_PAGED : AVMAbsoluteDataStoreInst<"stm8 [$addr], $reg", 3>;
+def LDM16_PAGED : AVMAbsoluteDataLoadInst<"ldm16 $reg, [$addr]", 3>;
+def STM16_PAGED : AVMAbsoluteDataStoreInst<"stm16 [$addr], $reg", 3>;
 
 def LDP8U : AVMProgramLoadScalarInst<"ldp8u $dst, [$addr]">;
 def LDP8S : AVMProgramLoadScalarInst<"ldp8s $dst, [$addr]">;

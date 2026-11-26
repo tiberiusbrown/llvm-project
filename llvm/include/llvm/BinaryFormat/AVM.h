@@ -8,6 +8,21 @@
 #include <cstdint>
 
 namespace llvm::AVM {
+inline constexpr uint8_t RuntimeVersion = 5;
+
+constexpr bool isPagedSRAMAddress(uint64_t Address) {
+  return Address >= 0x0100 && Address < 0x0500;
+}
+
+constexpr uint8_t pagedSRAMPage(uint64_t Address) {
+  return (Address >> 8) - 1;
+}
+
+constexpr uint8_t pagedSRAMSecondary(unsigned Kind, unsigned Reg,
+                                     uint64_t Address) {
+  return 0x80 | (Kind << 5) | (Reg << 2) | pagedSRAMPage(Address);
+}
+
 inline constexpr uint64_t StackLimit = 256;
 inline constexpr uint64_t StackTop = 0xA00;
 inline constexpr uint64_t ReturnAddressSize = 3;

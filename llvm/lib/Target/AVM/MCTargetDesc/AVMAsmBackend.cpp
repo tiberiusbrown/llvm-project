@@ -53,6 +53,8 @@ public:
       return ELF::R_AVM_PROG_HI8;
     case AVM::fixup_avm_relax:
       return ELF::R_AVM_RELAX;
+    case AVM::fixup_avm_relax_data16:
+      return ELF::R_AVM_RELAX_DATA16;
     default:
       llvm_unreachable("unsupported AVM fixup kind");
     }
@@ -81,6 +83,7 @@ public:
         {"fixup_avm_prog_lo16", 0, 16, 0},
         {"fixup_avm_prog_hi8", 0, 8, 0},
         {"fixup_avm_relax", 0, 0, 0},
+        {"fixup_avm_relax_data16", 16, 16, 0},
     };
     if (Kind < FirstTargetFixupKind)
       return MCAsmBackend::getFixupKindInfo(Kind);
@@ -95,7 +98,12 @@ public:
     // Logical program addresses are assigned after MC writes its input object.
     if (IsResolved && Fixup.getKind() == AVM::fixup_avm_far24)
       IsResolved = false;
-    if (IsResolved && (Fixup.getKind() == AVM::fixup_avm_data16 ||
+    // Link-time relaxation can remove bytes between a symbolic branch and
+    // its target, even if MC already knows the distance within this section.
+    if (IsResolved && (Fixup.getKind() == AVM::fixup_avm_pcrel8 ||
+                       Fixup.getKind() == AVM::fixup_avm_pcrel16 ||
+                       Fixup.getKind() == AVM::fixup_avm_data16 ||
+                       Fixup.getKind() == AVM::fixup_avm_relax_data16 ||
                        Fixup.getKind() == AVM::fixup_avm_prog24 ||
                        Fixup.getKind() == AVM::fixup_avm_prog_lo16 ||
                        Fixup.getKind() == AVM::fixup_avm_prog_hi8 ||
@@ -139,6 +147,9 @@ public:
       Data[1] = static_cast<uint8_t>(Value >> 8);
       Data[2] = static_cast<uint8_t>(Value >> 16);
       return;
+    case AVM::fixup_avm_relax_data16:
+      Data += 2;
+      [[fallthrough]];
     case AVM::fixup_avm_data16:
       if (!isUInt<16>(Value))
         Error("AVM absolute data address is out of unsigned 16-bit range");

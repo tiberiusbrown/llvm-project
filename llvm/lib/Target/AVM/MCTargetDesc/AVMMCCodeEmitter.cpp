@@ -2,6 +2,7 @@
 #include "AVMMCExpr.h"
 #include "AVMMCTargetDesc.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/BinaryFormat/AVM.h"
 #include "llvm/Support/Casting.h"
 #include "llvm/MC/MCCodeEmitter.h"
 #include "llvm/MC/MCContext.h"
@@ -991,7 +992,7 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
 
   void emitAbsoluteData(const MCInst &MI, SmallVectorImpl<char> &Out,
                         SmallVectorImpl<MCFixup> &Fixups, unsigned Family,
-                        bool IsStore) const {
+                        bool IsStore, bool IsPaged = false) const {
     if (MI.getNumOperands() != 2) {
       error(MI, "expected absolute data address and full register operands");
       return;
@@ -1007,6 +1008,17 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
       error(MI, "expected full register r0-r7");
       return;
     }
+    if (IsPaged) {
+      if (!Address.isImm() || !AVM::isPagedSRAMAddress(Address.getImm())) {
+        error(MI, "paged absolute address must be in 0x0100–0x04ff");
+        return;
+      }
+      emit8(Out, 0xf0);
+      emit8(Out, AVM::pagedSRAMSecondary((Family - 0x40) >> 3, *Reg,
+                                         Address.getImm()));
+      emit8(Out, Address.getImm() & 0xff);
+      return;
+    }
     emit8(Out, 0xf0);
     emit8(Out, Family | *Reg);
     if (Address.isImm()) {
@@ -1016,7 +1028,7 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
       return;
     }
     Fixups.push_back(
-        MCFixup::create(2, Address.getExpr(), AVM::fixup_avm_data16));
+        MCFixup::create(0, Address.getExpr(), AVM::fixup_avm_relax_data16));
     emit16(Out, 0);
   }
 
@@ -1178,6 +1190,10 @@ public:
     case AVM::STM8: emitAbsoluteData(MI, Out, Fixups, 0x48, true); return;
     case AVM::LDM16: emitAbsoluteData(MI, Out, Fixups, 0x50, false); return;
     case AVM::STM16: emitAbsoluteData(MI, Out, Fixups, 0x58, true); return;
+    case AVM::LDM8U_PAGED: emitAbsoluteData(MI, Out, Fixups, 0x40, false, true); return;
+    case AVM::STM8_PAGED: emitAbsoluteData(MI, Out, Fixups, 0x48, true, true); return;
+    case AVM::LDM16_PAGED: emitAbsoluteData(MI, Out, Fixups, 0x50, false, true); return;
+    case AVM::STM16_PAGED: emitAbsoluteData(MI, Out, Fixups, 0x58, true, true); return;
     case AVM::PROGPTR: emitProgPtr(MI, Out, Fixups); return;
     case AVM::LDP8U: emitProgramLoad(MI, Out, 0x60, false); return;
     case AVM::LDP8S: emitProgramLoad(MI, Out, 0x61, false); return;

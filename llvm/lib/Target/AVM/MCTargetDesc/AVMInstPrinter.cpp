@@ -189,10 +189,14 @@ AVMInstPrinter::getMnemonic(const MCInst &MI) const {
   case AVM::STSP16: return {"stsp16", 0};
   case AVM::LDSP16_COMPACT: return {"ldsp16", 0};
   case AVM::STSP16_COMPACT: return {"stsp16", 0};
-  case AVM::LDM8U: return {"ldm8u", 0};
-  case AVM::STM8: return {"stm8", 0};
-  case AVM::LDM16: return {"ldm16", 0};
-  case AVM::STM16: return {"stm16", 0};
+  case AVM::LDM8U:
+  case AVM::LDM8U_PAGED: return {"ldm8u", 0};
+  case AVM::STM8:
+  case AVM::STM8_PAGED: return {"stm8", 0};
+  case AVM::LDM16:
+  case AVM::LDM16_PAGED: return {"ldm16", 0};
+  case AVM::STM16:
+  case AVM::STM16_PAGED: return {"stm16", 0};
   case AVM::LDP8U:
   case AVM::LDP8U_POST: return {"ldp8u", 0};
   case AVM::LDP8S: return {"ldp8s", 0};
@@ -572,7 +576,9 @@ void AVMInstPrinter::printInst(const MCInst *MI, uint64_t, StringRef Annot,
     printCompactReg(MI->getOperand(1).getReg(), OS);
     break;
   case AVM::LDM8U:
+  case AVM::LDM8U_PAGED:
   case AVM::LDM16:
+  case AVM::LDM16_PAGED:
     OS << '\t';
     printFullReg(MI->getOperand(0).getReg(), OS);
     OS << ", [";
@@ -580,7 +586,9 @@ void AVMInstPrinter::printInst(const MCInst *MI, uint64_t, StringRef Annot,
     OS << ']';
     break;
   case AVM::STM8:
+  case AVM::STM8_PAGED:
   case AVM::STM16:
+  case AVM::STM16_PAGED:
     OS << "\t[";
     printOperand(MI->getOperand(0), OS);
     OS << "], ";

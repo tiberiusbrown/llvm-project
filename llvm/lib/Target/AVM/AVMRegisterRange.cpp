@@ -43,6 +43,7 @@ bool byteResult(unsigned Opcode) {
   case AVM::F5LD8U:
   case AVM::DPLD8U:
   case AVM::LDM8U:
+  case AVM::LDM8U_PAGED:
   case AVM::LDSP8U:
   case AVM::LDSP8U_COMPACT:
   case AVM::LDP8U:

@@ -1,3 +1,4 @@
-# RUN: llvm-mc -triple=avm --disassemble < %S/Inputs/f1-reserved.txt 2>&1 | FileCheck %s
+# RUN: sed -n '/^0x/s/.*/[&]/p' %S/Inputs/f1-reserved.txt | not llvm-mc -triple=avm --disassemble 2>&1 | FileCheck %s
 
-# CHECK-COUNT-99: warning: invalid instruction encoding
+# CHECK-COUNT-112: warning: invalid instruction encoding
+# CHECK-NOT: warning: invalid instruction encoding
