@@ -4,6 +4,7 @@
 
 #include "AVM.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/Analysis/ValueLatticeUtils.h"
 #include "llvm/Analysis/ValueTracking.h"
@@ -22,17 +23,28 @@
 #include "llvm/Pass.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Transforms/IPO/CalledValuePropagation.h"
+#include <optional>
 
 using namespace llvm;
 
 static cl::opt<unsigned> TargetLimit(
     "avm-stack-target-limit", cl::Hidden, cl::init(32),
-    cl::desc("Maximum functions or memory locations per AVM pointer value"));
+    cl::desc("Maximum functions, function tables, or memory locations per AVM "
+             "pointer value"));
 static cl::opt<unsigned> IterationLimit(
     "avm-stack-analysis-iterations", cl::Hidden, cl::init(256),
     cl::desc("Maximum fixed-point iterations for AVM pointer analysis"));
 
 namespace {
+bool isRegistration(const Function *F) {
+  return F && (F->getName() == "__avm_register_local_dtor" ||
+               F->getName() == "atexit");
+}
+// A constant that no program can write, so its initializer is its contents.
+bool isConstantData(const Value *V) {
+  auto *G = dyn_cast<GlobalVariable>(V);
+  return G && G->isConstant() && G->hasDefinitiveInitializer();
+}
 // Flow-insensitive, field-sensitive may-points-to analysis. A location is an
 // allocation/global and a byte offset. Unknown offsets conservatively taint
 // the whole object. Unknown addresses can alias escaped objects, but cannot
@@ -43,6 +55,10 @@ struct Pointers {
   bool Unknown = false, Limited = false;
   SmallVector<Function *, 4> Functions;
   SmallVector<Location, 4> Locations;
+  // Constant function tables that the value may hold any entry of. A table
+  // stands for its entries, however many it has, and counts as one against the
+  // limit. This keeps large dispatch tables provable at no extra cost.
+  SmallVector<const GlobalVariable *, 1> Tables;
 
   static Pointers unknown(bool Limited = false) {
     Pointers P;
@@ -50,14 +66,17 @@ struct Pointers {
     P.Limited = Limited;
     return P;
   }
-  void retainObjects() {
+  bool forgetOffsets() {
     SmallVector<Location, 4> Objects;
+    bool Changed = false;
     for (Location L : Locations) {
+      Changed |= L.second != AnyOffset;
       L.second = AnyOffset;
       if (!is_contained(Objects, L))
         Objects.push_back(L);
     }
     Locations = std::move(Objects);
+    return Changed;
   }
   bool merge(const Pointers &Other) {
     bool Changed = false;
@@ -66,29 +85,41 @@ struct Pointers {
     }
     if (Other.Unknown && !Unknown) {
       Unknown = Changed = true;
-      retainObjects();
+      forgetOffsets();
     }
     for (Function *F : Other.Functions)
       if (!Unknown && !is_contained(Functions, F)) {
         Functions.push_back(F);
         Changed = true;
       }
+    for (const GlobalVariable *T : Other.Tables)
+      if (!Unknown && !is_contained(Tables, T)) {
+        Tables.push_back(T);
+        Changed = true;
+      }
     for (Location L : Other.Locations) {
       if (Unknown)
         L.second = AnyOffset;
-      if (!is_contained(Locations, L)) {
+      // A forgotten offset covers every offset within its object.
+      if (!is_contained(Locations, Location(L.first, AnyOffset)) &&
+          !is_contained(Locations, L)) {
         Locations.push_back(L);
         Changed = true;
       }
     }
-    if (Functions.size() > TargetLimit || Locations.size() > TargetLimit) {
+    // Past the limit, forget offsets before giving up on the value: a pointer
+    // induction variable, such as a loop's pointer into a table, still names
+    // only the objects that it walks.
+    if (!Unknown && Locations.size() > TargetLimit)
+      Changed |= forgetOffsets();
+    if (Functions.size() > TargetLimit || Tables.size() > TargetLimit ||
+        Locations.size() > TargetLimit) {
       Unknown = Limited = true;
       Functions.clear();
+      Tables.clear();
       // Retain location provenance even at top so escapes cannot hide an
       // alias to a previously protected alloca. Top values never prove calls.
-      // Collapse offsets at top: pointer induction variables must not keep
-      // enumerating loop iterations after their proof limit is exhausted.
-      retainObjects();
+      forgetOffsets();
     }
     return Changed;
   }
@@ -105,6 +136,13 @@ class PointerAnalysis {
   DenseMap<Location, Cell> Memory;
   SmallPtrSet<const Value *, 32> Escaped, Tainted;
   SmallVector<Instruction *, 0> Instructions;
+  // The entries of each constant examined as a function table, or null for a
+  // constant that holds some other pointer.
+  using FunctionTable = SmallSetVector<Function *, 8>;
+  DenseMap<const GlobalVariable *, std::unique_ptr<FunctionTable>>
+      FunctionTables;
+  // The globals whose initial pointers are recorded as memory cells.
+  SmallPtrSet<const GlobalVariable *, 32> Initialized;
   bool Changed = false;
 
   void merge(const Value *V, const Pointers &P) {
@@ -204,10 +242,19 @@ class PointerAnalysis {
           initialize(Object, Elt, Offset + I * Size);
     }
   }
+  void initializeGlobal(const GlobalVariable *G) {
+    if (G->hasInitializer() && Initialized.insert(G).second)
+      initialize(G, const_cast<Constant *>(G->getInitializer()), 0);
+  }
   // Recognize whole-element addressing, including InstCombine's byte-array
   // GEPs. Merely knowing the underlying object is insufficient: byte offsets
-  // and wrapped index multiplications could load across pointer cells.
-  bool elementOffsets(const Value *V, uint64_t Size, unsigned Depth = 0) {
+  // and wrapped index multiplications could load across pointer cells. A
+  // pointer that a loop advances is aligned if every way into the loop is
+  // aligned and every step adds whole elements, so a PHI already being examined
+  // is assumed to be. Any failure fails the whole query.
+  bool elementOffsets(const Value *V, uint64_t Size,
+                      SmallPtrSetImpl<const PHINode *> &Phis,
+                      unsigned Depth = 0) {
     if (Depth > 16)
       return false;
     if (isa<GlobalVariable>(V))
@@ -241,20 +288,22 @@ class PointerAnalysis {
       }
       if (!Min.isSignedIntN(Bits) || !Max.isSignedIntN(Bits))
         return false;
-      return elementOffsets(G->getPointerOperand(), Size, Depth + 1);
+      return elementOffsets(G->getPointerOperand(), Size, Phis, Depth + 1);
     }
     if (auto *P = dyn_cast<PHINode>(V)) {
+      if (!Phis.insert(P).second)
+        return true;
       for (Value *Incoming : P->incoming_values())
-        if (!elementOffsets(Incoming, Size, Depth + 1))
+        if (!elementOffsets(Incoming, Size, Phis, Depth + 1))
           return false;
       return true;
     }
     if (auto *S = dyn_cast<SelectInst>(V))
-      return elementOffsets(S->getTrueValue(), Size, Depth + 1) &&
-             elementOffsets(S->getFalseValue(), Size, Depth + 1);
+      return elementOffsets(S->getTrueValue(), Size, Phis, Depth + 1) &&
+             elementOffsets(S->getFalseValue(), Size, Phis, Depth + 1);
     if (auto *C = dyn_cast<CastInst>(V))
       if (C->getOperand(0)->getType()->isPointerTy())
-        return elementOffsets(C->getOperand(0), Size, Depth + 1);
+        return elementOffsets(C->getOperand(0), Size, Phis, Depth + 1);
     return false;
   }
   bool pointerElements(Type *T, uint64_t Size) {
@@ -273,20 +322,63 @@ class PointerAnalysis {
     }
     return false;
   }
+  // Adds the functions that a constant's pointers name, or fails if one of them
+  // is anything but a function or null.
+  bool tableEntries(const Constant *C, FunctionTable &Entries) {
+    Type *T = C->getType();
+    if (T->isPointerTy()) {
+      Pointers P = value(C);
+      if (P.Unknown || !P.Locations.empty())
+        return false;
+      Entries.insert(P.Functions.begin(), P.Functions.end());
+      return true;
+    }
+    uint64_t Count;
+    if (auto *A = dyn_cast<ArrayType>(T))
+      Count = A->getNumElements();
+    else if (auto *S = dyn_cast<StructType>(T))
+      Count = S->getNumElements();
+    else
+      return false;
+    for (uint64_t I = 0; I < Count; ++I) {
+      const Constant *Element = C->getAggregateElement(I);
+      if (!Element || !tableEntries(Element, Entries))
+        return false;
+    }
+    return true;
+  }
+  const FunctionTable *functionTable(const GlobalVariable *G) {
+    auto [It, New] = FunctionTables.try_emplace(G);
+    if (New) {
+      auto Entries = std::make_unique<FunctionTable>();
+      if (tableEntries(G->getInitializer(), *Entries))
+        It->second = std::move(Entries);
+    }
+    return It->second.get();
+  }
   Pointers load(const Pointers &Address, uint64_t Size, const Value *Source) {
     Pointers Result;
-    if (Address.Unknown || !Address.Functions.empty())
+    if (Address.Unknown || !Address.Functions.empty() ||
+        !Address.Tables.empty())
       Result = Pointers::unknown(Address.Limited);
     for (Location L : Address.Locations) {
+      auto *G = dyn_cast<GlobalVariable>(L.first);
+      if (G)
+        initializeGlobal(G);
       if (L.second == AnyOffset) {
-        auto *G = dyn_cast<GlobalVariable>(L.first);
-        if (G && G->isConstant() && G->hasDefinitiveInitializer() &&
-            pointerElements(G->getValueType(), Size) && elementOffsets(Source, Size)) {
+        SmallPtrSet<const PHINode *, 4> Phis;
+        if (!G || !G->isConstant() || !G->hasDefinitiveInitializer() ||
+            !pointerElements(G->getValueType(), Size) ||
+            !elementOffsets(Source, Size, Phis)) {
+          Result.merge(Pointers::unknown());
+        } else if (functionTable(G)) {
+          Pointers Entry;
+          Entry.Tables.push_back(G);
+          Result.merge(Entry);
+        } else {
           for (auto &[Location, C] : Memory)
             if (Location.first == G)
               Result.merge(C.Value);
-        } else {
-          Result.merge(Pointers::unknown());
         }
       } else
         Result.merge(cell(L, Size).Value);
@@ -343,7 +435,8 @@ class PointerAnalysis {
     for (auto &[L, C] : Memory)
       Cells.emplace_back(L, C.Size);
     for (Location D : Dst.Locations) {
-      if (D.second == AnyOffset || Src.Unknown || !Src.Functions.empty()) {
+      if (D.second == AnyOffset || Src.Unknown || !Src.Functions.empty() ||
+          !Src.Tables.empty()) {
         taint(D.first);
         continue;
       }
@@ -395,7 +488,11 @@ class PointerAnalysis {
     Pointers Callees = value(CB.getCalledOperand());
     bool Unknown = Callees.Unknown || !Callees.Locations.empty();
     Pointers Result;
-    for (Function *F : Callees.Functions) {
+    SmallVector<Function *, 8> Candidates(Callees.Functions.begin(),
+                                          Callees.Functions.end());
+    for (const GlobalVariable *T : Callees.Tables)
+      append_range(Candidates, *functionTable(T));
+    for (Function *F : Candidates) {
       if (F->isDeclaration() || !F->hasExactDefinition()) {
         Unknown = true;
         continue;
@@ -510,8 +607,7 @@ public:
     for (GlobalVariable &G : M.globals()) {
       if (!G.hasLocalLinkage() && !G.isConstant())
         Escaped.insert(&G);
-      if (G.hasInitializer())
-        initialize(&G, G.getInitializer(), 0);
+      initializeGlobal(&G);
     }
     for (Function &F : M) {
       if (!canTrackArgumentsInterprocedurally(&F))
@@ -538,8 +634,105 @@ public:
     }
     return false; // No partial fixed point may be used as a complete proof.
   }
-  Pointers targets(const Value *V) { return value(V); }
+  // Answers every query from constant data alone, if it can: a query's value
+  // must come from constants through loads, address arithmetic, casts, selects
+  // and PHIs, with every load reading a constant. Those instructions are
+  // evaluated by the same rules as in run(), and nothing else is examined, so
+  // writes elsewhere in the program need no tracing. Returns false if any query
+  // needs the whole-program analysis, which a new analysis must then run.
+  bool resolveFromConstants(ArrayRef<const Value *> Queries) {
+    SmallVector<Instruction *, 0> Slice;
+    SmallPtrSet<const Value *, 32> Seen;
+    SmallVector<const Value *, 32> Work(Queries.begin(), Queries.end());
+    while (!Work.empty()) {
+      const Value *V = Work.pop_back_val();
+      if (isa<Constant>(V) || !Seen.insert(V).second)
+        continue;
+      auto *I = dyn_cast<Instruction>(V);
+      if (!I || !I->getType()->isPointerTy())
+        return false; // An argument, for instance, depends on the callers.
+      if (auto *L = dyn_cast<LoadInst>(I)) {
+        if (L->isVolatile() || L->isAtomic())
+          return false;
+        Work.push_back(L->getPointerOperand());
+      } else if (auto *G = dyn_cast<GetElementPtrInst>(I)) {
+        Work.push_back(G->getPointerOperand());
+      } else if (auto *S = dyn_cast<SelectInst>(I)) {
+        Work.append({S->getTrueValue(), S->getFalseValue()});
+      } else if (auto *P = dyn_cast<PHINode>(I)) {
+        Work.append(P->op_begin(), P->op_end());
+      } else if (isa<BitCastInst, AddrSpaceCastInst>(I)) {
+        Work.push_back(I->getOperand(0));
+      } else {
+        return false;
+      }
+      Slice.push_back(const_cast<Instruction *>(I));
+    }
+    bool Converged = false;
+    for (unsigned Iteration = 0; Iteration < IterationLimit && !Converged;
+         ++Iteration) {
+      Changed = false;
+      // Operands were reached after their users.
+      for (Instruction *I : reverse(Slice))
+        instruction(*I);
+      Converged = !Changed;
+    }
+    if (!Converged)
+      return false;
+    // Only now is every address known.
+    for (Instruction *I : Slice)
+      if (auto *L = dyn_cast<LoadInst>(I)) {
+        Pointers Address = value(L->getPointerOperand());
+        if (Address.Unknown || !all_of(Address.Locations, [](Location A) {
+              return isConstantData(A.first);
+            }))
+          return false;
+      }
+    return all_of(Queries, [&](const Value *Query) {
+      Pointers P = targets(Query);
+      return !P.Unknown && P.Locations.empty() && !P.Functions.empty();
+    });
+  }
+  // The value, with each table that it names expanded into the table's entries.
+  Pointers targets(const Value *V) {
+    Pointers P = value(V);
+    FunctionTable All(P.Functions.begin(), P.Functions.end());
+    for (const GlobalVariable *T : P.Tables)
+      All.insert_range(*functionTable(T));
+    P.Functions.assign(All.begin(), All.end());
+    P.Tables.clear();
+    return P;
+  }
 };
+
+// Collects the values that annotating the module will ask the pointer analysis
+// about: the targets of indirect calls without a proven set, and the functions
+// that registrations register. Returns false if some question cannot be listed
+// before it is answered.
+bool annotationQueries(Module &M, SmallVectorImpl<const Value *> &Queries) {
+  for (Function &F : M)
+    for (Instruction &I : instructions(F)) {
+      auto *CB = dyn_cast<CallBase>(&I);
+      if (!CB)
+        continue;
+      Value *Callee = CB->getCalledOperand();
+      if (auto *Direct =
+              dyn_cast<Function>(Callee->stripPointerCastsAndAliases())) {
+        if (isRegistration(Direct) && CB->arg_size())
+          Queries.push_back(CB->getArgOperand(0));
+      } else if (CB->isIndirectCall() &&
+                 !CB->getMetadata("avm.stack.dispatch")) {
+        MDNode *Proven = CB->getMetadata(LLVMContext::MD_callees);
+        if (!Proven)
+          Queries.push_back(Callee);
+        else
+          for (const MDOperand &Target : Proven->operands())
+            if (isRegistration(mdconst::extract_or_null<Function>(Target)))
+              return false;
+      }
+    }
+  return true;
+}
 
 class AVMStackTargets final : public ModulePass {
 public:
@@ -548,8 +741,23 @@ public:
   bool runOnModule(Module &M) override {
     ModuleAnalysisManager AM;
     CalledValuePropagationPass().run(M, AM);
-    PointerAnalysis Analysis(M);
-    bool Converged = Analysis.run();
+    // Constant data alone usually answers every question, as it does when each
+    // indirect call loads from a constant table. Tracing every pointer in the
+    // program costs far more, so it runs only for a module that needs it.
+    std::optional<PointerAnalysis> Analysis(std::in_place, M);
+    SmallVector<const Value *, 32> Queries;
+    bool Converged =
+        annotationQueries(M, Queries) &&
+        Analysis->resolveFromConstants(Queries) &&
+        // A call that can only register needs its argument asked about too.
+        none_of(Queries, [&](const Value *Query) {
+          Pointers P = Analysis->targets(Query);
+          return P.Functions.size() == 1 && isRegistration(P.Functions.front());
+        });
+    if (!Converged) {
+      Analysis.emplace(M);
+      Converged = Analysis->run();
+    }
     LLVMContext &C = M.getContext();
     auto number = [&](unsigned N) {
       return MDNode::get(C, ConstantAsMetadata::get(
@@ -591,16 +799,14 @@ public:
         }
         Function *Registration = Direct;
         if (!Registration && Converged) {
-          Pointers Callees = Analysis.targets(CB->getCalledOperand());
+          Pointers Callees = Analysis->targets(CB->getCalledOperand());
           if (!Callees.Unknown && Callees.Locations.empty() &&
               Callees.Functions.size() == 1)
             Registration = Callees.Functions.front();
         }
-        if (Registration &&
-            (Registration->getName() == "__avm_register_local_dtor" ||
-             Registration->getName() == "atexit")) {
+        if (isRegistration(Registration)) {
           Pointers P = Converged && CB->arg_size()
-                           ? Analysis.targets(CB->getArgOperand(0))
+                           ? Analysis->targets(CB->getArgOperand(0))
                            : Pointers::unknown();
           SmallVector<Metadata *, 4> Set;
           if (P.Unknown || !P.Locations.empty())
@@ -617,7 +823,7 @@ public:
         if (!CB->isIndirectCall() || CB->getMetadata(LLVMContext::MD_callees) ||
             CB->getMetadata("avm.stack.dispatch"))
           continue;
-        Pointers P = Analysis.targets(CB->getCalledOperand());
+        Pointers P = Analysis->targets(CB->getCalledOperand());
         if (Converged && !P.Unknown && P.Locations.empty() && !P.Functions.empty()) {
           llvm::sort(P.Functions, [](Function *A, Function *B) {
             return A->getName() < B->getName();
