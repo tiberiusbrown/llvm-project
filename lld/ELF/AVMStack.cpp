@@ -512,8 +512,6 @@ class Analysis {
         const Edge &e = n.edges[i];
         if (e.target == None) {
           StringRef reason = !e.indirect ? "unavailable direct call target"
-                             : e.reason == AVM::StackGapTargetLimit
-                                 ? "unresolved indirect call target (pointer target limit exceeded)"
                              : e.reason == AVM::StackGapIterationLimit
                                  ? "unresolved indirect call target (pointer analysis iteration limit exceeded)"
                              : e.reason == AVM::StackGapPointerFlow

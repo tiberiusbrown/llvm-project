@@ -51,7 +51,6 @@ inline constexpr unsigned StackCallLocalDtors = 64;
 inline constexpr unsigned StackCallGuardedWeak = 128;
 // Indirect callee field diagnostic codes (no relocation).
 inline constexpr unsigned StackGapPointerFlow = 1;
-inline constexpr unsigned StackGapTargetLimit = 2;
 inline constexpr unsigned StackGapIterationLimit = 3;
 } // namespace llvm::AVM
 

@@ -27,10 +27,9 @@
 
 using namespace llvm;
 
-static cl::opt<unsigned> TargetLimit(
-    "avm-stack-target-limit", cl::Hidden, cl::init(32),
-    cl::desc("Maximum functions, function tables, or memory locations per AVM "
-             "pointer value"));
+static cl::opt<unsigned> OffsetLimit(
+    "avm-stack-offset-limit", cl::Hidden, cl::init(8),
+    cl::desc("Offsets within one object that an AVM pointer value may keep"));
 static cl::opt<unsigned> IterationLimit(
     "avm-stack-analysis-iterations", cl::Hidden, cl::init(256),
     cl::desc("Maximum fixed-point iterations for AVM pointer analysis"));
@@ -52,39 +51,40 @@ bool isConstantData(const Value *V) {
 using Location = std::pair<const Value *, int64_t>;
 constexpr int64_t AnyOffset = INT64_MIN;
 struct Pointers {
-  bool Unknown = false, Limited = false;
+  bool Unknown = false;
   SmallVector<Function *, 4> Functions;
   SmallVector<Location, 4> Locations;
   // Constant function tables that the value may hold any entry of. A table
-  // stands for its entries, however many it has, and counts as one against the
-  // limit. This keeps large dispatch tables provable at no extra cost.
+  // stands for its entries, however many it has, which keeps large dispatch
+  // tables cheap to carry.
   SmallVector<const GlobalVariable *, 1> Tables;
 
-  static Pointers unknown(bool Limited = false) {
+  static Pointers unknown() {
     Pointers P;
     P.Unknown = true;
-    P.Limited = Limited;
     return P;
   }
-  bool forgetOffsets() {
+  void forgetOffsets() {
     SmallVector<Location, 4> Objects;
-    bool Changed = false;
     for (Location L : Locations) {
-      Changed |= L.second != AnyOffset;
       L.second = AnyOffset;
       if (!is_contained(Objects, L))
         Objects.push_back(L);
     }
     Locations = std::move(Objects);
-    return Changed;
   }
+  void forgetOffsets(const Value *Object) {
+    erase_if(Locations, [&](Location L) { return L.first == Object; });
+    Locations.emplace_back(Object, AnyOffset);
+  }
+  // Nothing else is bounded: a program has only so many functions, tables and
+  // objects, so those sets stop growing on their own.
   bool merge(const Pointers &Other) {
     bool Changed = false;
-    if (Other.Limited && !Limited) {
-      Limited = Changed = true;
-    }
     if (Other.Unknown && !Unknown) {
       Unknown = Changed = true;
+      // Retain location provenance even at top so escapes cannot hide an
+      // alias to a previously protected alloca. Top values never prove calls.
       forgetOffsets();
     }
     for (Function *F : Other.Functions)
@@ -101,25 +101,18 @@ struct Pointers {
       if (Unknown)
         L.second = AnyOffset;
       // A forgotten offset covers every offset within its object.
-      if (!is_contained(Locations, Location(L.first, AnyOffset)) &&
-          !is_contained(Locations, L)) {
-        Locations.push_back(L);
-        Changed = true;
-      }
-    }
-    // Past the limit, forget offsets before giving up on the value: a pointer
-    // induction variable, such as a loop's pointer into a table, still names
-    // only the objects that it walks.
-    if (!Unknown && Locations.size() > TargetLimit)
-      Changed |= forgetOffsets();
-    if (Functions.size() > TargetLimit || Tables.size() > TargetLimit ||
-        Locations.size() > TargetLimit) {
-      Unknown = Limited = true;
-      Functions.clear();
-      Tables.clear();
-      // Retain location provenance even at top so escapes cannot hide an
-      // alias to a previously protected alloca. Top values never prove calls.
-      forgetOffsets();
+      if (is_contained(Locations, Location(L.first, AnyOffset)) ||
+          is_contained(Locations, L))
+        continue;
+      Locations.push_back(L);
+      Changed = true;
+      // A pointer induction variable, such as a loop's pointer into an array,
+      // gains an offset in every pass of the analysis. Forgetting the offsets
+      // of that object ends its growth and still names it.
+      if (L.second != AnyOffset && count_if(Locations, [&](Location Held) {
+                                     return Held.first == L.first;
+                                   }) > OffsetLimit)
+        forgetOffsets(L.first);
     }
     return Changed;
   }
@@ -259,6 +252,16 @@ class PointerAnalysis {
       return false;
     if (isa<GlobalVariable>(V))
       return true;
+    // An address read from memory, such as a table listed in another table, is
+    // aligned if all that it may hold starts an element. This is checked in
+    // each pass: a pointer found later can only add an unknown result.
+    if (isa<LoadInst>(V)) {
+      Pointers P = value(V);
+      return !P.Unknown && P.Functions.empty() && P.Tables.empty() &&
+             all_of(P.Locations, [&](Location L) {
+               return L.second != AnyOffset && L.second % int64_t(Size) == 0;
+             });
+    }
     if (auto *G = dyn_cast<GEPOperator>(V)) {
       unsigned Bits = DL.getIndexSizeInBits(G->getPointerAddressSpace());
       if (Bits > 64)
@@ -356,20 +359,35 @@ class PointerAnalysis {
     }
     return It->second.get();
   }
+  // Whether a load reaches past a constant, which is undefined. The analysis
+  // does not know where a loop stops, so a pointer that walks a constant table
+  // gains offsets beyond its end.
+  bool outsideConstant(Location L, uint64_t Size) {
+    if (!isConstantData(L.first))
+      return false;
+    uint64_t Bytes =
+        DL.getTypeAllocSize(cast<GlobalVariable>(L.first)->getValueType())
+            .getFixedValue();
+    return L.second < 0 || uint64_t(L.second) > Bytes ||
+           Size > Bytes - uint64_t(L.second);
+  }
   Pointers load(const Pointers &Address, uint64_t Size, const Value *Source) {
     Pointers Result;
     if (Address.Unknown || !Address.Functions.empty() ||
         !Address.Tables.empty())
-      Result = Pointers::unknown(Address.Limited);
+      Result = Pointers::unknown();
+    std::optional<bool> Aligned;
     for (Location L : Address.Locations) {
       auto *G = dyn_cast<GlobalVariable>(L.first);
       if (G)
         initializeGlobal(G);
       if (L.second == AnyOffset) {
-        SmallPtrSet<const PHINode *, 4> Phis;
+        if (!Aligned) {
+          SmallPtrSet<const PHINode *, 4> Phis;
+          Aligned = elementOffsets(Source, Size, Phis);
+        }
         if (!G || !G->isConstant() || !G->hasDefinitiveInitializer() ||
-            !pointerElements(G->getValueType(), Size) ||
-            !elementOffsets(Source, Size, Phis)) {
+            !pointerElements(G->getValueType(), Size) || !*Aligned) {
           Result.merge(Pointers::unknown());
         } else if (functionTable(G)) {
           Pointers Entry;
@@ -380,7 +398,7 @@ class PointerAnalysis {
             if (Location.first == G)
               Result.merge(C.Value);
         }
-      } else
+      } else if (!outsideConstant(L, Size))
         Result.merge(cell(L, Size).Value);
     }
     return Result;
@@ -509,7 +527,7 @@ class PointerAnalysis {
         Result.merge(Returns.lookup(F));
     }
     if (Unknown) {
-      Result.merge(Pointers::unknown(Callees.Limited));
+      Result.merge(Pointers::unknown());
       for (Value *Arg : CB.args())
         if (Arg->getType()->isPointerTy()) {
           Pointers P = value(Arg);
@@ -830,10 +848,9 @@ public:
           });
           CB->setMetadata(LLVMContext::MD_callees, MDBuilder(C).createCallees(P.Functions));
         } else {
-          CB->setMetadata("avm.stack.gap", number(
-              !Converged ? AVM::StackGapIterationLimit
-              : P.Limited ? AVM::StackGapTargetLimit
-                          : AVM::StackGapPointerFlow));
+          CB->setMetadata("avm.stack.gap",
+                          number(!Converged ? AVM::StackGapIterationLimit
+                                            : AVM::StackGapPointerFlow));
         }
       }
       F.setMetadata("avm.stack.registrations",

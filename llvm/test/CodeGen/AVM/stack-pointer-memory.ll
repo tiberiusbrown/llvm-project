@@ -1,6 +1,5 @@
 ; RUN: llc -mtriple=avm -O0 -verify-machineinstrs %s -o - | FileCheck %s
 ; RUN: llc -mtriple=avm -O2 -verify-machineinstrs %s -o - | FileCheck %s
-; RUN: llc -mtriple=avm -O0 -avm-stack-target-limit=4 %s -o - | FileCheck %s --check-prefix=LIMIT
 ; RUN: llc -mtriple=avm -O0 -avm-stack-analysis-iterations=0 %s -o - | FileCheck %s --check-prefix=ITERATIONS
 
 target datalayout = "e-P1-p:16:8-p1:24:8-i8:8-i16:8-i24:8-i32:8-i64:8-f32:8-f64:8-a:8-n8:16-S8"
@@ -90,11 +89,6 @@ define void @five_targets(i1 %a, i1 %b, i1 %c, i1 %d) addrspace(1) {
 ; CHECK: .3byte large
 ; CHECK: .3byte small
 ; CHECK: .3byte third
-; LIMIT-LABEL: five_targets:
-; LIMIT: .short 2
-; LIMIT-NEXT: .byte 0
-; LIMIT-NEXT: .short 0
-; LIMIT-NEXT: .byte {{[13]}}
 
 declare void @small() addrspace(1)
 declare void @large() addrspace(1)

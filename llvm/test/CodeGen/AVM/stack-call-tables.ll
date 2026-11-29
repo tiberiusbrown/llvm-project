@@ -1,13 +1,10 @@
 ; RUN: llc -mtriple=avm -O0 -verify-machineinstrs %s -o - | FileCheck %s
 ; RUN: llc -mtriple=avm -O2 -verify-machineinstrs %s -o - | FileCheck %s
-; RUN: llc -mtriple=avm -O0 -avm-stack-target-limit=4 %s -o - \
-; RUN:   | FileCheck %s --check-prefixes=CHECK,LIMIT
 
 target datalayout = "e-m:e-p:16:8-p1:24:8-i8:8-i16:8-i32:8-i64:8-f16:8-f32:8-n8:16-S8-P1-G0-A0"
 
 ; A load at a variable offset from a constant function table may call any entry.
-; The table counts as one value against the target limit, so its size is not
-; bounded by it. Forty entries are more than the default limit of 32.
+; The analysis carries the table as one item, however many entries it has.
 @table = internal addrspace(1) constant [40 x ptr addrspace(1)] [
   ptr addrspace(1) @h00, ptr addrspace(1) @h01, ptr addrspace(1) @h02, ptr addrspace(1) @h03,
   ptr addrspace(1) @h04, ptr addrspace(1) @h05, ptr addrspace(1) @h06, ptr addrspace(1) @h07,
@@ -131,8 +128,8 @@ define void @mutable_table(i16 %index) addrspace(1) {
   ret void
 }
 
-; A table that also holds a data pointer is enumerated entry by entry, and forty
-; functions are more than the limit (gap reason 2).
+; A table that also holds a data pointer is enumerated entry by entry, and a call
+; that may reach data stays unresolved (gap reason 1).
 @object = internal addrspace(1) constant i8 0
 @mixed = internal addrspace(1) constant [41 x ptr addrspace(1)] [
   ptr addrspace(1) @h00, ptr addrspace(1) @h01, ptr addrspace(1) @h02, ptr addrspace(1) @h03,
@@ -148,7 +145,7 @@ define void @mutable_table(i16 %index) addrspace(1) {
   ptr addrspace(1) @object]
 ; CHECK-LABEL: mixed_table:
 ; CHECK: .section .avm.stackcalls
-; CHECK: .short 2
+; CHECK: .short 1
 ; CHECK-NEXT: .byte 0
 ; CHECK-NEXT: .short 0
 ; CHECK-NEXT: .byte 3
@@ -159,7 +156,7 @@ define void @mixed_table(i16 %index) addrspace(1) {
   ret void
 }
 
-; The limit bounds how many tables one value may name.
+; A value may name several tables.
 @one0 = internal addrspace(1) constant [1 x ptr addrspace(1)] [ptr addrspace(1) @h00]
 @one1 = internal addrspace(1) constant [1 x ptr addrspace(1)] [ptr addrspace(1) @h01]
 @one2 = internal addrspace(1) constant [1 x ptr addrspace(1)] [ptr addrspace(1) @h02]
@@ -167,10 +164,8 @@ define void @mixed_table(i16 %index) addrspace(1) {
 @one4 = internal addrspace(1) constant [1 x ptr addrspace(1)] [ptr addrspace(1) @h04]
 ; CHECK-LABEL: five_tables:
 ; CHECK: .section .avm.stackcalls
-; LIMIT: .short 2
-; LIMIT-NEXT: .byte 0
-; LIMIT-NEXT: .short 0
-; LIMIT-NEXT: .byte 3
+; CHECK-COUNT-5: .3byte h{{0[0-4]}}
+; CHECK-NOT: .3byte h
 define void @five_tables(i16 %index, i1 %w, i1 %x, i1 %y, i1 %z) addrspace(1) {
   %e0 = getelementptr [1 x ptr addrspace(1)], ptr addrspace(1) @one0, i16 0, i16 %index
   %f0 = load ptr addrspace(1), ptr addrspace(1) %e0, align 1
