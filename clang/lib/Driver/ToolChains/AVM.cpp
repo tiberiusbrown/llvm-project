@@ -112,16 +112,26 @@ void tools::avm::Linker::ConstructJob(Compilation &C, const JobAction &JA,
   CmdArgs.push_back("-o");
   CmdArgs.push_back(Output.getFilename());
 
-  StringRef Startup = Args.getLastArgValue(options::OPT_avm_startup_EQ,
-                                           "crt0.o");
+  StringRef Startup = Args.getLastArgValue(options::OPT_avm_startup_EQ, "crt0.o");
   if (!Args.hasArg(options::OPT_nostdlib, options::OPT_nostartfiles) &&
       Startup != "none") {
-    std::string StartupPath;
-    if (Startup == "crt0.o" || Startup == "crt0_test.o" ||
-        Startup == "crt0_sketch.o")
-      StartupPath = TC.GetFilePath(Startup.str().c_str());
-    else
-      StartupPath = Startup.str();
+    const bool NativeCRT = Startup == "crt0.o" || Startup == "crt0_test.o" ||
+                           Startup == "crt0_sketch.o";
+    std::string StartupPath = Startup.str();
+    if (NativeCRT && TC.getLTOMode(Args) == LTOK_Full)
+      StartupPath.replace(StartupPath.size() - 2, 2, ".lto.o");
+    if (NativeCRT || Startup == "crt0.lto.o" || Startup == "crt0_test.lto.o" ||
+        Startup == "crt0_sketch.lto.o") {
+      std::string Found = TC.GetFilePath(StartupPath.c_str());
+      if (Found == StartupPath && StringRef(StartupPath).ends_with(".lto.o")) {
+        // Diagnose the missing SDK input even when the current directory
+        // contains a file with the same basename.
+        SmallString<128> Expected(TC.computeSysRoot());
+        llvm::sys::path::append(Expected, "lib", StartupPath);
+        Found = std::string(Expected);
+      }
+      StartupPath = std::move(Found);
+    }
     CmdArgs.push_back(Args.MakeArgString(StartupPath));
   }
 

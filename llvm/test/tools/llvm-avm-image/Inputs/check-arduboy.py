@@ -1,13 +1,22 @@
+import argparse
 import json
-import sys
+from pathlib import Path
 import zipfile
 
-archive_path, image_path, hex_path = sys.argv[1:4]
-has_save = len(sys.argv) == 4
-with zipfile.ZipFile(archive_path) as archive:
+parser = argparse.ArgumentParser()
+parser.add_argument("archive_path")
+parser.add_argument("image_path")
+parser.add_argument("hex_path")
+parser.add_argument("--no-save", action="store_true")
+parser.add_argument("--screenshot", type=Path)
+args = parser.parse_args()
+has_save = not args.no_save
+with zipfile.ZipFile(args.archive_path) as archive:
     expected = {"info.json", "interp.hex", "fxdata.bin"}
     if has_save:
         expected.add("fxsave.bin")
+    if args.screenshot:
+        expected.add("screenshot.png")
     assert set(archive.namelist()) == expected
     assert archive.testzip() is None
     assert all(
@@ -16,6 +25,11 @@ with zipfile.ZipFile(archive_path) as archive:
     )
     info = json.loads(archive.read("info.json"))
     assert info["schemaVersion"] == 3
+    if args.screenshot:
+        assert info["screenshots"] == [{"filename": "screenshot.png"}]
+        assert archive.read("screenshot.png") == args.screenshot.read_bytes()
+    else:
+        assert "screenshots" not in info
     if has_save:
         assert info["title"] == 'A "title"'
         assert info["description"] == "Line one"
@@ -34,8 +48,8 @@ with zipfile.ZipFile(archive_path) as archive:
     if has_save:
         binary["flashsave"] = "fxsave.bin"
     assert info["binaries"] == [binary]
-    assert archive.read("interp.hex") == open(hex_path, "rb").read()
-    assert archive.read("fxdata.bin") == open(image_path, "rb").read()
+    assert archive.read("interp.hex") == Path(args.hex_path).read_bytes()
+    assert archive.read("fxdata.bin") == Path(args.image_path).read_bytes()
     assert archive.getinfo("fxdata.bin").compress_size < len(
         archive.read("fxdata.bin")
     )

@@ -244,8 +244,8 @@ bool LineTable::ConvertEntryAtIndexToLineEntry(uint32_t idx,
   if (entry.is_terminal_entry)
     --file_addr;
 
-  if (!module_sp->ResolveFileAddress(file_addr,
-                                     line_entry.range.GetBaseAddress()))
+  if (!module_sp->ResolveCodeFileAddress(file_addr,
+                                         line_entry.range.GetBaseAddress()))
     return false;
 
   // Now undo the decrement above.

@@ -426,6 +426,32 @@ bool Module::ResolveFileAddress(lldb::addr_t vm_addr, Address &so_addr) {
   return false;
 }
 
+static SectionSP FindCodeSection(const SectionList &sections, addr_t vm_addr) {
+  for (const SectionSP &section : sections) {
+    if (!section->ContainsFileAddress(vm_addr))
+      continue;
+    if (section->GetType() == eSectionTypeCode)
+      return section;
+    if (SectionSP child = FindCodeSection(section->GetChildren(), vm_addr))
+      return child;
+  }
+  return {};
+}
+
+bool Module::ResolveCodeFileAddress(lldb::addr_t vm_addr, Address &so_addr) {
+  if (GetArchitecture().GetMachine() != llvm::Triple::avm)
+    return ResolveFileAddress(vm_addr, so_addr);
+
+  auto sections = GetSectionListLocked();
+  if (!sections)
+    return false;
+  SectionSP section = FindCodeSection(*sections.get(), vm_addr);
+  if (!section)
+    return false;
+  so_addr = Address(section, vm_addr - section->GetFileAddress());
+  return true;
+}
+
 uint32_t Module::ResolveSymbolContextForAddress(
     const Address &so_addr, lldb::SymbolContextItem resolve_scope,
     SymbolContext &sc, bool resolve_tail_call_address) {

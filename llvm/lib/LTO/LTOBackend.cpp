@@ -22,6 +22,8 @@
 #include "llvm/Bitcode/BitcodeReader.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
 #include "llvm/CGData/CodeGenData.h"
+#include "llvm/IR/InstIterator.h"
+#include "llvm/IR/Instructions.h"
 #include "llvm/IR/LLVMRemarkStreamer.h"
 #include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/PassManager.h"
@@ -597,6 +599,46 @@ Error lto::finalizeOptimizationRemarks(LLVMRemarkFileHandle DiagOutputFile) {
   return Error::success();
 }
 
+static Error normalizeAVMCRTEntryCallingConventions(Module &M) {
+  Function *Start = M.getFunction("_start");
+  if (!Start || Start->isDeclaration() || Start->getSection() != ".text._start")
+    return Error::success();
+
+  // Clang lowers __builtin_avm_termination_context directly to a marked
+  // alloca with volatile initialization. The AVM frame lowering uses the
+  // same marker to locate the termination-phase word.
+  if (!llvm::any_of(instructions(Start), [](const Instruction &I) {
+        return isa<AllocaInst>(I) && I.getMetadata("avm.termination.phase");
+      }))
+    return Error::success();
+
+  for (Instruction &I : instructions(Start)) {
+    auto *Call = dyn_cast<CallBase>(&I);
+    if (!Call)
+      continue;
+    // getCalledFunction() also checks the signature. Inspect the operand
+    // directly so an incompatible definition can be diagnosed.
+    auto *Callee = dyn_cast<Function>(Call->getCalledOperand());
+    if (!Callee || Callee->isDeclaration())
+      continue;
+    StringRef Name = Callee->getName();
+    if (Name != "main" && Name != "setup" && Name != "loop" &&
+        Name != "avm_test_main")
+      continue;
+
+    if (Call->getFunctionType() != Callee->getFunctionType())
+      return createStringError("AVM CRT entry point '%s' has an incompatible "
+                               "function signature", Callee->getName().data());
+    CallingConv::ID CC = Callee->getCallingConv();
+    if (CC != CallingConv::C && CC != CallingConv::PreserveNone)
+      return createStringError("AVM CRT entry point '%s' uses unsupported "
+                               "calling convention %u",
+                               Callee->getName().data(), CC);
+    Call->setCallingConv(CC);
+  }
+  return Error::success();
+}
+
 Error lto::backend(const Config &C, AddStreamFn AddStream,
                    unsigned ParallelCodeGenParallelismLevel, Module &Mod,
                    ModuleSummaryIndex &CombinedIndex,
@@ -609,6 +651,9 @@ Error lto::backend(const Config &C, AddStreamFn AddStream,
   std::unique_ptr<TargetMachine> TM = createTargetMachine(C, *TOrErr, Mod);
 
   LLVM_DEBUG(dbgs() << "Running regular LTO\n");
+  if (Mod.getTargetTriple().getArch() == Triple::avm)
+    if (Error Err = normalizeAVMCRTEntryCallingConventions(Mod))
+      return Err;
   if (!C.CodeGenOnly) {
     if (!opt(C, TM.get(), 0, Mod, /*IsThinLTO=*/false,
              /*ExportSummary=*/&CombinedIndex, /*ImportSummary=*/nullptr,

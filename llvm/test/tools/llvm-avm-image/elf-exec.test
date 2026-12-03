@@ -13,7 +13,13 @@
 # RUN: llvm-avm-image %t/minimal.elf -o %t/minimal.bin
 # RUN: %python %S/Inputs/check-image.py %t/minimal.bin 0 0
 # RUN: llvm-avm-image %t/minimal.elf -o %t/minimal.arduboy --interpreter %t/interp.hex
-# RUN: %python %S/Inputs/check-arduboy.py %t/minimal.arduboy %t/minimal.bin %t/interp.hex no-save
+# RUN: %python %S/Inputs/check-arduboy.py %t/minimal.arduboy %t/minimal.bin %t/interp.hex --no-save
+# RUN: %python -c "import base64, sys; open(sys.argv[1], 'wb').write(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAsTj2FAAAAABJRU5ErkJggg=='))" "%t/title screen.png"
+# RUN: llvm-avm-image %t/minimal.elf -o %t/screen.arduboy --interpreter %t/interp.hex --screenshot "%t/title screen.png"
+# RUN: %python %S/Inputs/check-arduboy.py %t/screen.arduboy %t/minimal.bin %t/interp.hex --no-save --screenshot "%t/title screen.png"
+# RUN: not llvm-avm-image %t/minimal.elf -o %t/missing.arduboy --interpreter %t/interp.hex --screenshot %t/absent.png 2>&1 | FileCheck %s --check-prefix=MISSING-PNG
+# RUN: not llvm-avm-image %t/minimal.elf -o %t/invalid.arduboy --interpreter %t/interp.hex --screenshot %t/interp.hex 2>&1 | FileCheck %s --check-prefix=INVALID-PNG
+# RUN: not llvm-avm-image %t/minimal.elf -o %t/screen.bin --screenshot "%t/title screen.png" 2>&1 | FileCheck %s --check-prefix=RAW-PNG
 # RUN: not llvm-avm-image %t/input.o -o %t/object.bin 2>&1 | FileCheck %s --check-prefix=REL
 # RUN: llvm-mc -triple=avm -filetype=obj %t/high.s -o %t/high.o
 # RUN: ld.lld -T %t/exact.ld %t/high.o -o %t/exact.elf
@@ -25,6 +31,9 @@
 # REL: must be a linked AVM ET_EXEC
 # TOO-LARGE: cannot be represented by a Version 1 flat image
 # MISSING-HEX: absent.hex
+# MISSING-PNG: absent.png
+# INVALID-PNG: expected a PNG screenshot
+# RAW-PNG: --screenshot requires a .arduboy output file
 
 #--- interp.hex
 :00000001FF

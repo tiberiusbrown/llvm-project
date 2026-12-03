@@ -43,6 +43,9 @@ static cl::opt<bool> Development(
 static cl::opt<std::string> Interpreter(
     "interpreter", cl::value_desc("interp.hex"),
     cl::desc("Interpreter HEX to include in .arduboy output"));
+static cl::opt<std::string> Screenshot(
+    "screenshot", cl::value_desc("file.png"),
+    cl::desc("PNG screenshot to include in .arduboy output"));
 static cl::opt<std::string> Title(
     "title", cl::value_desc("text"),
     cl::desc("Title for .arduboy metadata (defaults to the ELF filename)"));
@@ -1814,6 +1817,8 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
   if (!FileSize)
     return FileSize.takeError();
   bool Arduboy = StringRef(Output).ends_with_insensitive(".arduboy");
+  if (!Arduboy && Screenshot.getNumOccurrences())
+    return bad("--screenshot requires a .arduboy output file");
   if (((Arduboy && SaveSize) || (!Arduboy && Development)) &&
       *FileSize > MaxFlashSize - DevelopmentSaveSize)
     return bad("AVM image leaves no room for a 4 KiB save area");
@@ -1865,13 +1870,25 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
       Info += ",\"description\":" + jsonString(Description);
     if (!Genre.empty())
       Info += ",\"genre\":" + jsonString(Genre);
+    constexpr StringLiteral ScreenshotName = "screenshot.png";
+    std::unique_ptr<MemoryBuffer> ScreenshotFile;
+    if (Screenshot.getNumOccurrences()) {
+      auto File = MemoryBuffer::getFile(Screenshot);
+      if (!File)
+        return createFileError(Screenshot, File.getError());
+      ScreenshotFile = std::move(*File);
+      if (!ScreenshotFile->getBuffer().starts_with("\x89PNG\r\n\x1a\n"))
+        return createFileError(Screenshot, bad("expected a PNG screenshot"));
+      Info += ",\"screenshots\":[{\"filename\":" + jsonString(ScreenshotName) +
+              "}]";
+    }
     Info += ",\"binaries\":[{\"filename\":\"interp.hex\",\"flashdata\":"
             "\"fxdata.bin\"";
     if (SaveSize)
       Info += ",\"flashsave\":\"fxsave.bin\"";
     Info += ",\"device\":\"ArduboyFX\"}]}\n";
     SmallVector<uint8_t, DevelopmentSaveSize> Save(DevelopmentSaveSize, 0xff);
-    SmallVector<ZipEntry, 4> Entries = {
+    SmallVector<ZipEntry, 5> Entries = {
         {"info.json", ArrayRef<uint8_t>(
                           reinterpret_cast<const uint8_t *>(Info.data()),
                           Info.size())},
@@ -1882,6 +1899,8 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
     };
     if (SaveSize)
       Entries.push_back({"fxsave.bin", Save});
+    if (ScreenshotFile)
+      Entries.push_back({ScreenshotName, ScreenshotFile->getBuffer().bytes()});
     Expected<SmallVector<uint8_t, 0>> Archive = makeZip(Entries);
     if (!Archive)
       return Archive.takeError();

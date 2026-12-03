@@ -934,8 +934,9 @@ Function *SymbolFileDWARF::ParseFunction(CompileUnit &comp_unit,
       // Require the low PC to resolve to a section. This rejects addresses that
       // don't correspond to any real code, such as the "(dead code)" tombstone
       // a linker leaves on the DW_AT_low_pc of an eliminated function.
-      if (Address base_addr(range.LowPC, module_sp->GetSectionList());
-          base_addr.IsSectionOffset() && FixupAddress(base_addr))
+      Address base_addr;
+      if (module_sp->ResolveCodeFileAddress(range.LowPC, base_addr) &&
+          FixupAddress(base_addr))
         ranges.emplace_back(std::move(base_addr), range.HighPC - range.LowPC);
     }
   } else {

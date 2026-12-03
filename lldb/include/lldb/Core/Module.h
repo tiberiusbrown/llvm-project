@@ -655,6 +655,10 @@ public:
 
   bool ResolveFileAddress(lldb::addr_t vm_addr, Address &so_addr);
 
+  /// Resolve an instruction address from debug information. On AVM, code and
+  /// data sections can overlap in the ELF file address space.
+  bool ResolveCodeFileAddress(lldb::addr_t vm_addr, Address &so_addr);
+
   /// Resolve the symbol context for the given address.
   ///
   /// Tries to resolve the matching symbol context based on a lookup from the

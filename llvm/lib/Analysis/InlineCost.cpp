@@ -40,6 +40,7 @@
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/InstVisitor.h"
 #include "llvm/IR/IntrinsicInst.h"
+#include "llvm/IR/Module.h"
 #include "llvm/IR/Operator.h"
 #include "llvm/IR/PatternMatch.h"
 #include "llvm/Support/CommandLine.h"
@@ -1926,13 +1927,23 @@ bool CallAnalyzer::allowSizeGrowth(CallBase &Call) {
   // For now, we are not handling this corner case here as it is rare in real
   // code. In future, we should elaborate this based on BPI and BFI in more
   // general threshold adjusting heuristics in updateThreshold().
-  if (InvokeInst *II = dyn_cast<InvokeInst>(&Call)) {
-    if (isa<UnreachableInst>(II->getNormalDest()->getTerminator()))
-      return false;
-  } else if (isa<UnreachableInst>(Call.getParent()->getTerminator()))
-    return false;
+  BasicBlock *Continuation = Call.getParent();
+  if (auto *II = dyn_cast<InvokeInst>(&Call))
+    Continuation = II->getNormalDest();
+  if (!isa<UnreachableInst>(Continuation->getTerminator()))
+    return true;
 
-  return true;
+  // A sole call from AVM's raw CRT entry to a nonreturning function holds a
+  // return record for the lifetime of the program. The unreachable successor
+  // is expected here, so apply the usual inlining cost calculation.
+  const Function *Caller = Call.getCaller();
+  return Caller->getName() == "_start" &&
+         Caller->getParent()->getTargetTriple().getArch() == Triple::avm &&
+         Caller->getSection() == ".text._start" && F.doesNotReturn() &&
+         isSoleCallToLocalFunction(Call, F) &&
+         llvm::any_of(Caller->getEntryBlock(), [](const Instruction &I) {
+           return isa<AllocaInst>(I) && I.getMetadata("avm.termination.phase");
+         });
 }
 
 bool InlineCostCallAnalyzer::isColdCallSite(CallBase &Call,

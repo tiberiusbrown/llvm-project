@@ -245,18 +245,22 @@ bool Block::GetRangeContainingOffset(const addr_t offset, Range &range) {
   return false;
 }
 
+static AddressRange ToAddressRange(const Address &func_addr,
+                                   const Block::Range &block_range) {
+  ModuleSP module = func_addr.GetModule();
+  assert(module);
+  addr_t file_addr = func_addr.GetFileAddress() + block_range.base;
+  Address base(file_addr);
+  module->ResolveCodeFileAddress(file_addr, base);
+  return AddressRange(base, block_range.size);
+}
+
 bool Block::GetRangeContainingAddress(const Address &addr,
                                       AddressRange &range) {
-  Function &function = GetFunction();
   if (uint32_t idx = GetRangeIndexContainingAddress(addr); idx != UINT32_MAX) {
     const Range *range_ptr = m_ranges.GetEntryAtIndex(idx);
     assert(range_ptr);
-
-    Address func_addr = function.GetAddress();
-    range.GetBaseAddress() =
-        Address(func_addr.GetFileAddress() + range_ptr->GetRangeBase(),
-                func_addr.GetModule()->GetSectionList());
-    range.SetByteSize(range_ptr->GetByteSize());
+    range = ToAddressRange(GetFunction().GetAddress(), *range_ptr);
     return true;
   }
   range.Clear();
@@ -281,14 +285,6 @@ uint32_t Block::GetRangeIndexContainingAddress(const Address &addr) {
   const addr_t file_addr = addr.GetFileAddress();
   const addr_t func_file_addr = func_addr.GetFileAddress();
   return m_ranges.FindEntryIndexThatContains(file_addr - func_file_addr);
-}
-
-static AddressRange ToAddressRange(const Address &func_addr,
-                                   const Block::Range &block_range) {
-  assert(func_addr.GetModule());
-  return AddressRange(func_addr.GetFileAddress() + block_range.base,
-                      block_range.size,
-                      func_addr.GetModule()->GetSectionList());
 }
 
 bool Block::GetRangeAtIndex(uint32_t range_idx, AddressRange &range) {
