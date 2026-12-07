@@ -1097,6 +1097,43 @@ uint32_t RegisterContextUnwind::ConvertRegisterKindToRegisterNumber(
       kind, num);
 }
 
+// DWARF CFI can name only the first register of a return address that spans
+// several. When the pc or the return address is in that register, use the
+// composite return address register instead.
+static const RegisterInfo *
+GetRegisterInfoForRegisterLocation(Thread &thread, const RegisterInfo *reg_info,
+                                   uint32_t regnum) {
+  RegisterContextSP reg_ctx_sp = thread.GetRegisterContext();
+  if (!reg_ctx_sp)
+    return nullptr;
+  const RegisterInfo *other_reg_info =
+      reg_ctx_sp->GetRegisterInfoAtIndex(regnum);
+  if (!other_reg_info || !reg_info)
+    return other_reg_info;
+
+  const uint32_t generic_regnum = reg_info->kinds[eRegisterKindGeneric];
+  if (generic_regnum != LLDB_REGNUM_GENERIC_PC &&
+      generic_regnum != LLDB_REGNUM_GENERIC_RA)
+    return other_reg_info;
+
+  // ConvertBetweenRegisterKinds is safe to call during unwinding, unlike
+  // GetRegisterInfo, which can trigger lazy initialization.
+  uint32_t ra_regnum = LLDB_INVALID_REGNUM;
+  if (!reg_ctx_sp->ConvertBetweenRegisterKinds(eRegisterKindGeneric,
+                                               LLDB_REGNUM_GENERIC_RA,
+                                               eRegisterKindLLDB, ra_regnum) ||
+      ra_regnum == LLDB_INVALID_REGNUM)
+    return other_reg_info;
+
+  const RegisterInfo *ra_reg_info =
+      reg_ctx_sp->GetRegisterInfoAtIndex(ra_regnum);
+  if (ra_reg_info && ra_reg_info->value_regs &&
+      ra_reg_info->value_regs[0] == regnum &&
+      ra_reg_info->value_regs[1] != LLDB_INVALID_REGNUM)
+    return ra_reg_info;
+  return other_reg_info;
+}
+
 bool RegisterContextUnwind::ReadRegisterValueFromRegisterLocation(
     lldb_private::UnwindLLDB::ConcreteRegisterLocation regloc,
     const RegisterInfo *reg_info, RegisterValue &value) {
@@ -1116,8 +1153,8 @@ bool RegisterContextUnwind::ReadRegisterValueFromRegisterLocation(
         m_thread.GetRegisterContext()->ReadRegister(other_reg_info, value);
   } break;
   case UnwindLLDB::ConcreteRegisterLocation::eRegisterInRegister: {
-    const RegisterInfo *other_reg_info =
-        GetRegisterInfoAtIndex(regloc.location.register_number);
+    const RegisterInfo *other_reg_info = GetRegisterInfoForRegisterLocation(
+        m_thread, reg_info, regloc.location.register_number);
 
     if (!other_reg_info)
       return false;
@@ -1187,8 +1224,10 @@ bool RegisterContextUnwind::WriteRegisterValueToRegisterLocation(
         m_thread.GetRegisterContext()->WriteRegister(other_reg_info, value);
   } break;
   case UnwindLLDB::ConcreteRegisterLocation::eRegisterInRegister: {
-    const RegisterInfo *other_reg_info =
-        GetRegisterInfoAtIndex(regloc.location.register_number);
+    const RegisterInfo *other_reg_info = GetRegisterInfoForRegisterLocation(
+        m_thread, reg_info, regloc.location.register_number);
+    if (!other_reg_info)
+      return false;
     if (IsFrameZero()) {
       success =
           m_thread.GetRegisterContext()->WriteRegister(other_reg_info, value);
