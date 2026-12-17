@@ -179,12 +179,20 @@ public:
                       Status &error) override;
   size_t DoWriteMemory(addr_t address, const void *bytes, size_t size,
                        Status &error) override;
+  // LLDB flushes delayed site changes when it resumes the process. The avm
+  // run-for and replay commands run the emulator without an LLDB resume, so
+  // every change must reach the emulator immediately.
+  bool ShouldUseDelayedBreakpoints() const override { return false; }
   Status EnableBreakpointSite(BreakpointSite *site) override {
     try {
       auto guard = LockEmulator();
       if (site->HardwareRequired())
         return Status::FromErrorString("AVM hardware breakpoints are unsupported");
       m_emulator.add_breakpoint(site->GetLoadAddress());
+      // The emulator implements the breakpoint; guest memory is not patched.
+      // LLDB only asks to disable a site that is marked enabled.
+      site->SetType(BreakpointSite::eExternal);
+      SetBreakpointSiteEnabled(*site);
       return {};
     } catch (const std::exception &error) {
       return Status::FromErrorString(error.what());
@@ -194,6 +202,7 @@ public:
     try {
       auto guard = LockEmulator();
       m_emulator.remove_breakpoint(site->GetLoadAddress());
+      SetBreakpointSiteEnabled(*site, false);
       return {};
     } catch (const std::exception &error) {
       return Status::FromErrorString(error.what());

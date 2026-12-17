@@ -20,6 +20,8 @@ AVM::AVM(const Driver &D, const llvm::Triple &Triple, const ArgList &Args)
   SmallString<128> Lib(computeSysRoot());
   llvm::sys::path::append(Lib, "lib");
   getFilePaths().push_back(std::string(Lib));
+  // avm-ld and avm-image ship beside the driver, which need not be on PATH.
+  getProgramPaths().push_back(getDriver().Dir);
 }
 
 std::string AVM::computeSysRoot() const {
