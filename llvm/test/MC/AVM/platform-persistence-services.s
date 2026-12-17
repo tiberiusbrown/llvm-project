@@ -25,3 +25,7 @@ sys load
 sys save_exists
 # CHECK: sys save_exists{{.*}}encoding: [0xd7,0x2e]
 # DIS: sys save_exists
+
+sys eeprom_program
+# CHECK: sys eeprom_program{{.*}}encoding: [0xd7,0x3f]
+# DIS: sys eeprom_program
