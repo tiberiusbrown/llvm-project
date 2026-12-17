@@ -16,9 +16,9 @@
 # RUN: ld.lld %t/start.o %t/d1024.o -o %t/a1024
 # RUN: llvm-readobj --symbols --sections %t/a1024 | FileCheck %s --check-prefix=D1024
 # RUN: llvm-mc -triple=avm -filetype=obj --defsym=N=1025 %t/data.s -o %t/d1025.o
-# RUN: llvm-mc -triple=avm -filetype=obj %t/saved.s -o %t/saved.o
-# RUN: ld.lld %t/start.o %t/d1.o %t/saved.o -o %t/saved
-# RUN: llvm-readobj --symbols %t/saved | FileCheck %s --check-prefix=SAVED
+# RUN: llvm-mc -triple=avm -filetype=obj %t/more.s -o %t/more.o
+# RUN: ld.lld %t/start.o %t/d1.o %t/more.o -o %t/more
+# RUN: llvm-readobj --symbols %t/more | FileCheck %s --check-prefix=MULTI
 # RUN: ld.lld --gc-sections %t/start.o %t/d256.o -o %t/gc
 # RUN: llvm-readobj --symbols %t/gc | FileCheck %s --check-prefix=EMPTY
 # RUN: ld.lld %t/plain.o %t/d256.o -o %t/plain
@@ -43,8 +43,8 @@
 # D256-NEXT: Value: 0x200
 # D1024: Name: __avm_heap_start
 # D1024-NEXT: Value: 0x500
-# SAVED: Name: __avm_heap_start
-# SAVED-NEXT: Value: 0x102
+# MULTI: Name: __avm_heap_start
+# MULTI-NEXT: Value: 0x102
 # SIZE: Name: .data
 # SIZE: Size: 256
 # RELOC: 0200 0002ef00
@@ -67,8 +67,8 @@ _start:
 #--- data.s
 .section .data.object,"aw",@progbits
 .zero N
-#--- saved.s
-.section .saved.object,"aw",@progbits
+#--- more.s
+.section .data.more,"aw",@progbits
 .byte 1
 #--- termination.s
 .text

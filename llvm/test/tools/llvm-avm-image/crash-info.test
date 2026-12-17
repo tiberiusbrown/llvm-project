@@ -4,7 +4,7 @@
 
 # --no-crash-info: crashInfo stays zero and no AVD1 block is emitted.
 # RUN: llvm-avm-image --no-crash-info %t/functions.elf -o %t/disabled.bin
-# RUN: %python %S/Inputs/check-image.py %t/disabled.bin 0 0
+# RUN: %python %S/Inputs/check-image.py %t/disabled.bin 0
 # RUN: %python %S/Inputs/dump-crash.py --records %t/disabled.bin | FileCheck %s --check-prefix=NONE
 # NONE: crash: none
 
@@ -12,7 +12,7 @@
 # The unsized _start ends at the next function start. The C++ name keeps its
 # parameter list, and the long name is stored in full.
 # RUN: llvm-avm-image %t/functions.elf -o %t/functions.bin
-# RUN: %python %S/Inputs/check-image.py %t/functions.bin 0 0
+# RUN: %python %S/Inputs/check-image.py %t/functions.bin 0
 # RUN: %python %S/Inputs/dump-crash.py --records %t/functions.bin | FileCheck %s --check-prefix=FUNCS
 # A block with functions and no source lines holds zero transitions, so it has
 # checkpoint 0 alone.
@@ -33,7 +33,7 @@
 # RUN: llvm-mc -triple=avm -filetype=obj -g %t/relax.s -o %t/relax.o
 # RUN: ld.lld -T %t/layout.ld %t/relax.o -o %t/relax.elf
 # RUN: llvm-avm-image %t/relax.elf -o %t/relax.bin
-# RUN: %python %S/Inputs/check-image.py %t/relax.bin 0 0
+# RUN: %python %S/Inputs/check-image.py %t/relax.bin 0
 # RUN: %python %S/Inputs/dump-crash.py --records %t/relax.bin | FileCheck %s --check-prefix=LINES
 # LINES:      crash: {{0x[0-9a-f]+}} size {{[0-9]+}} functions 2 lines 5
 # LINES-NEXT: FN 0x001000-0x001007 _start
@@ -75,7 +75,7 @@
 # RUN: ld.lld -T %t/full.ld %t/full.o -o %t/full.elf
 # RUN: llvm-avm-image --no-crash-info %t/full.elf -o %t/full-plain.bin
 # RUN: llvm-avm-image %t/full.elf -o %t/full.bin 2>&1 | FileCheck %s --check-prefix=FULL
-# RUN: %python %S/Inputs/check-image.py %t/full.bin 0 0
+# RUN: %python %S/Inputs/check-image.py %t/full.bin 0
 # RUN: %python %S/Inputs/dump-crash.py --records %t/full.bin | FileCheck %s --check-prefix=NONE
 # RUN: cmp %t/full.bin %t/full-plain.bin
 # FULL: warning: {{.*}}full.elf: crash metadata omitted: it does not fit in the Version 1 flat image

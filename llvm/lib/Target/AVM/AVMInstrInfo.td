@@ -772,15 +772,19 @@ def SYS_IDLE_PSEUDO
 def SYS_GENERATE_RANDOM_SEED_PSEUDO
     : AVMSystemServicePseudo<(outs GPR16:$result), (ins)>;
 def SYS_SAVE_PSEUDO
-    : AVMSystemServicePseudo<(outs), (ins)> {
+    : AVMSystemServicePseudo<(outs), (ins GPR16:$buffer, GPR16:$size)> {
   let mayLoad = 1;
 }
 def SYS_LOAD_PSEUDO
-    : AVMSystemServicePseudo<(outs GPR16:$result), (ins)> {
+    : AVMSystemServicePseudo<(outs GPR16:$result),
+                             (ins GPR16:$buffer, GPR16:$size)> {
+  let Constraints = "$result = $buffer";
   let mayStore = 1;
 }
 def SYS_SAVE_EXISTS_PSEUDO
-    : AVMSystemServicePseudo<(outs GPR16:$result), (ins)>;
+    : AVMSystemServicePseudo<(outs GPR16:$result), (ins GPR16:$size)> {
+  let Constraints = "$result = $size";
+}
 def SYS_DISPLAY_PSEUDO
     : AVMSystemServicePseudo<(outs), (ins GPR16:$clear)> {
   let hasSideEffects = 1;

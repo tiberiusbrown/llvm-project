@@ -18,7 +18,7 @@ assigns section addresses nor resolves relocations, and it rejects inputs that
 still need either operation.
 
 The tool synthesizes the 256-byte runtime header from the linked ELF entry and
-section layout. It writes the contiguous ``.saved`` then ``.data`` initializer
+section layout. It writes the ``.data`` initializer
 at offset ``0x100``, places program-space sections at their linked logical
 addresses, fills unused image bytes with ``0xFF``, computes the header
 CRC-32/ISO-HDLC, and appends the eight-byte tail.
@@ -31,8 +31,8 @@ status and no committed output file.
 
 When the output name ends in ``.arduboy``, the tool writes a ZIP archive with
 ``info.json``, the SDK's bundled ``interp.hex``, the flat image as
-``fxdata.bin``, and, when the ELF has saved bytes, a 4 KiB erased
-``fxsave.bin``. All entries use ZIP DEFLATE compression. The interpreter is
+``fxdata.bin``, and, when final executable code uses ``save``, ``load``, or
+``save_exists``, a 4 KiB erased ``fxsave.bin``. All entries use ZIP DEFLATE compression. The interpreter is
 found at ``bin/avm/interp.hex`` relative to the tool. Use ``--interpreter`` to
 select a different HEX file. The ``--development`` option applies only to raw
 images.

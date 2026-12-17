@@ -1,7 +1,12 @@
 set(LLVM_LINK_COMPONENTS
+  AVMDesc
+  AVMDisassembler
+  AVMInfo
   BinaryFormat
   DebugInfoDWARF
   Demangle
+  MC
+  MCDisassembler
   Object
   Support
 )

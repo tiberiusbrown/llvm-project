@@ -45,15 +45,17 @@ let TargetPrefix = "avm" in {
   def int_avm_generate_random_seed : Intrinsic<[llvm_i16_ty], [],
       [IntrNoMem, IntrHasSideEffects, IntrWillReturn, IntrNoCallback,
        IntrNoFree]>;
-  def int_avm_save : Intrinsic<[], [],
-      [IntrHasSideEffects, IntrWillReturn, IntrNoCallback,
-       IntrNoFree]>;
-  def int_avm_load : Intrinsic<[llvm_i16_ty], [],
-      [IntrWriteMem, IntrHasSideEffects, IntrWillReturn, IntrNoCallback,
-       IntrNoFree]>;
-  def int_avm_save_exists : Intrinsic<[llvm_i16_ty], [],
-      [IntrNoMem, IntrHasSideEffects, IntrWillReturn, IntrNoCallback,
-       IntrNoFree]>;
+  def int_avm_save : Intrinsic<[], [llvm_ptr_ty, llvm_i16_ty],
+      [IntrInaccessibleMemOrArgMemOnly, IntrHasSideEffects, IntrWillReturn,
+       IntrNoCallback, IntrNoFree, NoCapture<ArgIndex<0>>,
+       ReadOnly<ArgIndex<0>>]>;
+  def int_avm_load : Intrinsic<[llvm_i16_ty], [llvm_ptr_ty, llvm_i16_ty],
+      [IntrInaccessibleMemOrArgMemOnly, IntrHasSideEffects, IntrWillReturn,
+       IntrNoCallback, IntrNoFree, NoCapture<ArgIndex<0>>,
+       WriteOnly<ArgIndex<0>>]>;
+  def int_avm_save_exists : Intrinsic<[llvm_i16_ty], [llvm_i16_ty],
+      [IntrInaccessibleMemOnly, IntrHasSideEffects, IntrWillReturn,
+       IntrNoCallback, IntrNoFree]>;
 
   def int_avm_display : Intrinsic<[], [llvm_i16_ty],
       [IntrHasSideEffects, IntrWillReturn, IntrNoCallback,

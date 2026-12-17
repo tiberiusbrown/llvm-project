@@ -2461,10 +2461,8 @@ template <class ELFT> void Writer<ELFT>::validateAVMLayout() {
   if (!ctx.arg.sectionStartMap.empty())
     return;
 
-  OutputSection *saved = find(".saved");
   OutputSection *data = find(".data");
-  uint64_t saveSize = saved ? saved->size : 0;
-  uint64_t dataSize = saveSize + (data ? data->size : 0);
+  uint64_t dataSize = data ? data->size : 0;
 
   auto checkStatic = [&](OutputSection *sec, StringRef name, uint64_t addr) {
     if (!sec)
@@ -2478,8 +2476,7 @@ template <class ELFT> void Writer<ELFT>::validateAVMLayout() {
       Err(ctx) << "AVM " << name
                << " must be allocated writable data-space SHT_PROGBITS";
   };
-  checkStatic(saved, ".saved", 0x100);
-  checkStatic(data, ".data", 0x100 + saveSize);
+  checkStatic(data, ".data", 0x100);
   if (dataSize > 1024)
     Err(ctx) << "AVM static storage exceeds the 1024-byte limit";
 
@@ -2492,9 +2489,9 @@ template <class ELFT> void Writer<ELFT>::validateAVMLayout() {
     if (!(sec->flags & SHF_ALLOC) || sec == flash)
       continue;
     if (isData(*sec)) {
-      if (sec != saved && sec != data)
+      if (sec != data)
         Err(ctx) << "AVM data-space section " << sec->name
-                 << " requires explicit .saved or .data placement";
+                 << " requires explicit .data placement";
       continue;
     }
     if (!isProgram(*sec)) {

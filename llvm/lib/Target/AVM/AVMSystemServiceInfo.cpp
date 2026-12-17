@@ -47,10 +47,10 @@ static constexpr AVMServiceOutputInfo Millis32Outputs[] = {
     {0, VK::I32, AVM::R4R5, -1},
 };
 
-static constexpr AVMServiceInputInfo DisplayInputs[] = {
+static constexpr AVMServiceInputInfo R4Input[] = {
     {0, VK::I16, AVM::R4, PP::None, true},
 };
-static constexpr AVMServiceInputInfo DisplayCommandInputs[] = {
+static constexpr AVMServiceInputInfo R4R5Inputs[] = {
     {0, VK::I16, AVM::R4, PP::None, true},
     {1, VK::I16, AVM::R5, PP::None, true},
 };
@@ -510,18 +510,13 @@ static constexpr AVMServiceMemoryAccessInfo FilledRectMemory[] = {
      MachineMemOperand::MOStore, MS::Constant, 0, 1024},
 };
 
-// The persisted prefix begins at a fixed architectural address, but its size
-// is read from the image header at runtime and is not an intrinsic operand.
-// Until the backend has a first-class saved-prefix object, use an unknown AS0
-// base and unknown size.  This is conservative with respect to every possible
-// .saved access while still distinguishing save (read) from load (write).
 static constexpr AVMServiceMemoryAccessInfo PersistenceSaveMemory[] = {
-    {MB::UnknownAddressSpace, 0, "", 0, MachineMemOperand::MOLoad,
-     MS::AfterPointer, 0, 0},
+    {MB::LogicalArgument, 0, "", 0, MachineMemOperand::MOLoad,
+     MS::LogicalArgument, 1, 0},
 };
 static constexpr AVMServiceMemoryAccessInfo PersistenceLoadMemory[] = {
-    {MB::UnknownAddressSpace, 0, "", 0, MachineMemOperand::MOStore,
-     MS::AfterPointer, 0, 0},
+    {MB::LogicalArgument, 0, "", 0, MachineMemOperand::MOStore,
+     MS::LogicalArgument, 1, 0},
 };
 
 #define SERVICE(Pseudo, Inputs, Outputs, Memory)                               \
@@ -536,11 +531,11 @@ SERVICE(SYS_MILLIS32_PSEUDO, {}, Millis32Outputs, {});
 SERVICE(SYS_BUTTONS_PSEUDO, {}, R4Output, {});
 SERVICE(SYS_IDLE_PSEUDO, {}, {}, {});
 SERVICE(SYS_GENERATE_RANDOM_SEED_PSEUDO, {}, R4Output, {});
-SERVICE(SYS_SAVE_PSEUDO, {}, {}, PersistenceSaveMemory);
-SERVICE(SYS_LOAD_PSEUDO, {}, R4Output, PersistenceLoadMemory);
-SERVICE(SYS_SAVE_EXISTS_PSEUDO, {}, R4Output, {});
-SERVICE(SYS_DISPLAY_PSEUDO, DisplayInputs, {}, DisplayMemory);
-SERVICE(SYS_SEND_DISPLAY_COMMAND_PSEUDO, DisplayCommandInputs, {},
+SERVICE(SYS_SAVE_PSEUDO, R4R5Inputs, {}, PersistenceSaveMemory);
+SERVICE(SYS_LOAD_PSEUDO, R4R5Inputs, TiedR4Output, PersistenceLoadMemory);
+SERVICE(SYS_SAVE_EXISTS_PSEUDO, R4Input, TiedR4Output, {});
+SERVICE(SYS_DISPLAY_PSEUDO, R4Input, {}, DisplayMemory);
+SERVICE(SYS_SEND_DISPLAY_COMMAND_PSEUDO, R4R5Inputs, {},
         DisplayCommandMemory);
 SERVICE(SYS_GET_SYSTEM_WIDTH_PSEUDO, {}, MillisOutputs, {});
 SERVICE(SYS_GET_SYSTEM_HEIGHT_PSEUDO, {}, MillisOutputs, {});

@@ -4,7 +4,7 @@
 @ordinary = global i16 1, align 1
 @zero = global [3 x i8] zeroinitializer, align 1
 @constant = constant [4 x i8] c"avm\00", align 1
-@saved = global i8 7, section ".saved.config", align 1
+@config = global i8 7, section ".data.config", align 1
 @program = addrspace(1) constant [2 x i8] c"p\00", align 1
 
 define i16 @read_ordinary() {
@@ -16,7 +16,7 @@ define i16 @read_ordinary() {
 ; CHECK: SHF_AVM_PROGSPACE
 ; CHECK: Name: .data
 ; CHECK: SHF_AVM_DATASPACE
-; CHECK: Name: .saved.config
+; CHECK: Name: .data.config
 ; CHECK: SHF_AVM_DATASPACE
 ; CHECK: Name: .rodata
 ; CHECK: SHF_AVM_PROGSPACE

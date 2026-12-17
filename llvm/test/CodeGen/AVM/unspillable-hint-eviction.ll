@@ -14,7 +14,7 @@
 
 define i1 @_Z9game_loadv(i8 %0, i1 %cmp1.not.i, ptr %1, i8 %2, i1 %or.cond, i1 %cmp5.not.i, ptr addrspace(1) %OUTDOOR_AREA, i24 %residence.sroa.3.sroa.0.0.insert.ext.i) addrspace(1) {
 entry:
-  %3 = tail call addrspace(1) i16 @llvm.avm.load()
+  %3 = tail call addrspace(1) i16 @llvm.avm.load(ptr %1, i16 3)
   br i1 %cmp5.not.i, label %land.lhs.true.i, label %land.end
 
 land.lhs.true.i:                                  ; preds = %entry
@@ -31,7 +31,4 @@ land.end:                                         ; preds = %entry
   ret i1 %or.cond
 }
 
-; Function Attrs: nocallback nofree nounwind willreturn memory(write)
-declare i16 @llvm.avm.load() addrspace(1) #0
-
-attributes #0 = { nocallback nofree nounwind willreturn memory(write) }
+declare i16 @llvm.avm.load(ptr, i16) addrspace(1)

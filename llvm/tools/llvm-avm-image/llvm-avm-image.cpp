@@ -10,6 +10,13 @@
 #include "llvm/DebugInfo/DWARF/DWARFDebugFrame.h"
 #include "llvm/DebugInfo/DWARF/DWARFDebugLine.h"
 #include "llvm/Demangle/Demangle.h"
+#include "llvm/MC/MCAsmInfo.h"
+#include "llvm/MC/MCContext.h"
+#include "llvm/MC/MCDisassembler/MCDisassembler.h"
+#include "llvm/MC/MCInst.h"
+#include "llvm/MC/MCRegisterInfo.h"
+#include "llvm/MC/MCSubtargetInfo.h"
+#include "llvm/MC/TargetRegistry.h"
 #include "llvm/Object/ELFObjectFile.h"
 #include "llvm/Object/ObjectFile.h"
 #include "llvm/Support/CRC.h"
@@ -21,6 +28,7 @@
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/TargetSelect.h"
 #include "llvm/Support/WithColor.h"
 #include <zlib.h>
 #include <algorithm>
@@ -318,6 +326,44 @@ static Expected<uint32_t> finalFileSize(uint32_t PayloadEnd) {
   return static_cast<uint32_t>(Size);
 }
 
+static Expected<bool> usesPersistence(ArrayRef<PayloadSection> Sections) {
+  LLVMInitializeAVMTargetInfo();
+  LLVMInitializeAVMTargetMC();
+  LLVMInitializeAVMDisassembler();
+
+  const Triple TT("avm");
+  std::string Error;
+  const Target *T = TargetRegistry::lookupTarget(TT, Error);
+  if (!T)
+    return bad(Error);
+  std::unique_ptr<MCRegisterInfo> MRI(T->createMCRegInfo(TT));
+  MCTargetOptions Options;
+  std::unique_ptr<MCAsmInfo> MAI(T->createMCAsmInfo(*MRI, TT, Options));
+  std::unique_ptr<MCSubtargetInfo> STI(T->createMCSubtargetInfo(TT, "", ""));
+  MCContext Context(TT, *MAI, *MRI, *STI);
+  std::unique_ptr<MCDisassembler> Decoder(
+      T->createMCDisassembler(*STI, Context));
+
+  // Examine instruction boundaries in live executable sections. An immediate,
+  // inline jump table, or read-only asset may contain the same byte sequence.
+  for (const PayloadSection &S : Sections) {
+    if (!(S.Flags & ELF::SHF_EXECINSTR))
+      continue;
+    for (size_t Offset = 0; Offset < S.Contents.size();) {
+      ArrayRef<uint8_t> Bytes = S.Contents.drop_front(Offset);
+      MCInst Inst;
+      uint64_t Size = 0;
+      auto Status =
+          Decoder->getInstruction(Inst, Size, Bytes, S.Address + Offset, nulls());
+      if (Status == MCDisassembler::Success && Size == 2 &&
+          Bytes[0] == 0xd7 && Bytes[1] >= 0x2c && Bytes[1] <= 0x2e)
+        return true;
+      Offset += std::max<uint64_t>(Size, 1);
+    }
+  }
+  return false;
+}
+
 static Error checkNoOverlap(ArrayRef<PayloadSection> Sections,
                             uint32_t StaticEnd) {
   SmallVector<PayloadSection, 8> Sorted(Sections.begin(), Sections.end());
@@ -325,7 +371,7 @@ static Error checkNoOverlap(ArrayRef<PayloadSection> Sections,
     return A.Address < B.Address;
   });
   uint32_t PreviousEnd = StaticEnd;
-  StringRef PreviousName = ".saved/.data initializer";
+  StringRef PreviousName = ".data initializer";
   for (const PayloadSection &S : Sorted) {
     if (S.Address < PreviousEnd)
       return bad(Twine("AVM section '") + S.Name + "' overlaps '" +
@@ -1634,7 +1680,6 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
   if (!SectionsOrErr)
     return SectionsOrErr.takeError();
 
-  const ELF32LE::Shdr *Saved = nullptr;
   const ELF32LE::Shdr *Data = nullptr;
   bool SeenFlash = false;
   SmallVector<PayloadSection, 8> Program;
@@ -1699,20 +1744,14 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
             {Name, S.sh_addr - FlashImageDelta, *Bytes, S.sh_flags});
         continue;
       }
-      if (Name != ".saved" && Name != ".data")
+      if (Name != ".data")
         return bad(Twine("unsupported allocated data-space section '") + Name + "'");
       if (S.sh_type != ELF::SHT_PROGBITS ||
           (S.sh_flags & (ELF::SHF_WRITE | ELF::SHF_EXECINSTR)) != ELF::SHF_WRITE)
         return bad(Twine("AVM data section '") + Name + "' has invalid type or flags");
-      if (Name == ".saved") {
-        if (Saved)
-          return bad("multiple .saved output sections are unsupported");
-        Saved = &S;
-      } else {
-        if (Data)
-          return bad("multiple .data output sections are unsupported");
-        Data = &S;
-      }
+      if (Data)
+        return bad("multiple .data output sections are unsupported");
+      Data = &S;
       continue;
     }
 
@@ -1733,19 +1772,11 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
     Program.push_back({Name, S.sh_addr, *Bytes, S.sh_flags});
   }
 
-  uint32_t SaveSize = Saved ? Saved->sh_size : 0;
-  uint32_t DataSuffixSize = Data ? Data->sh_size : 0;
-  if (SaveSize > MaxDataSize || DataSuffixSize > MaxDataSize - SaveSize)
-    return bad(".saved + .data exceeds the 1024-byte AVM static-storage limit");
-  uint32_t DataSize = SaveSize + DataSuffixSize;
-  if (Saved && Saved->sh_addr != HeaderSize)
-    return bad(".saved must begin at data address 0x100");
-  if (Data && Data->sh_addr != HeaderSize + SaveSize)
-    return bad(".data must immediately follow .saved at its AVM data address");
-  Expected<ArrayRef<uint8_t>> SavedBytes =
-      Saved ? contents(ELF, *Saved, ".saved") : ArrayRef<uint8_t>();
-  if (!SavedBytes)
-    return SavedBytes.takeError();
+  uint32_t DataSize = Data ? Data->sh_size : 0;
+  if (DataSize > MaxDataSize)
+    return bad(".data exceeds the 1024-byte AVM static-storage limit");
+  if (Data && Data->sh_addr != HeaderSize)
+    return bad(".data must begin at data address 0x100");
   Expected<ArrayRef<uint8_t>> DataBytes =
       Data ? contents(ELF, *Data, ".data") : ArrayRef<uint8_t>();
   if (!DataBytes)
@@ -1819,7 +1850,14 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
   bool Arduboy = StringRef(Output).ends_with_insensitive(".arduboy");
   if (!Arduboy && Screenshot.getNumOccurrences())
     return bad("--screenshot requires a .arduboy output file");
-  if (((Arduboy && SaveSize) || (!Arduboy && Development)) &&
+  bool IncludeSave = Development && !Arduboy;
+  if (Arduboy) {
+    Expected<bool> UsesPersistence = usesPersistence(Program);
+    if (!UsesPersistence)
+      return UsesPersistence.takeError();
+    IncludeSave = *UsesPersistence;
+  }
+  if (IncludeSave &&
       *FileSize > MaxFlashSize - DevelopmentSaveSize)
     return bad("AVM image leaves no room for a 4 KiB save area");
   SmallVector<uint8_t, 0> Image(*FileSize, 0xff);
@@ -1828,12 +1866,10 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
   Image[4] = AVM::RuntimeVersion;
   write24(Image, 5, H.e_entry);
   write16le(Image.data() + 8, DataSize);
-  write16le(Image.data() + 10, SaveSize);
   write24(Image, 0x0c, *TrapEntry);
   // Zero means the image has no crash metadata. The reserved bytes stay zero.
   write24(Image, CrashInfoOffset, static_cast<uint32_t>(CrashStart));
-  llvm::copy(*SavedBytes, Image.begin() + HeaderSize);
-  llvm::copy(*DataBytes, Image.begin() + HeaderSize + SaveSize);
+  llvm::copy(*DataBytes, Image.begin() + HeaderSize);
   for (const PayloadSection &S : Program)
     llvm::copy(S.Contents, Image.begin() + S.Address);
   if (!CrashBlock.empty())
@@ -1884,7 +1920,7 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
     }
     Info += ",\"binaries\":[{\"filename\":\"interp.hex\",\"flashdata\":"
             "\"fxdata.bin\"";
-    if (SaveSize)
+    if (IncludeSave)
       Info += ",\"flashsave\":\"fxsave.bin\"";
     Info += ",\"device\":\"ArduboyFX\"}]}\n";
     SmallVector<uint8_t, DevelopmentSaveSize> Save(DevelopmentSaveSize, 0xff);
@@ -1897,7 +1933,7 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
                            HexBytes.size())},
         {"fxdata.bin", Image},
     };
-    if (SaveSize)
+    if (IncludeSave)
       Entries.push_back({"fxsave.bin", Save});
     if (ScreenshotFile)
       Entries.push_back({ScreenshotName, ScreenshotFile->getBuffer().bytes()});
@@ -1912,7 +1948,7 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
       return bad(".arduboy metadata options require a .arduboy output file");
     // Keep the AVM tail and its page count tied to the executable image. The
     // optional save sector is raw erased flash outside the flat image.
-    if (Development)
+    if (IncludeSave)
       Image.resize(Image.size() + DevelopmentSaveSize, 0xff);
   }
 

@@ -12,9 +12,6 @@ text_symbol:
 .data
 .byte 0
 
-.saved
-.zero 1
-
 .section .init_array,"a",@init_array
 .progptr text_symbol
 
@@ -38,12 +35,7 @@ text_symbol:
 # CHECK:   SHF_AVM_DATASPACE
 # CHECK:   SHF_WRITE
 # CHECK-NOT: SHF_GNU_RETAIN
-# CHECK: Name: .saved
-# CHECK: Flags [ (0x20000003)
-# CHECK:   SHF_ALLOC
-# CHECK:   SHF_AVM_DATASPACE
-# CHECK:   SHF_WRITE
-# CHECK-NOT: SHF_GNU_RETAIN
+# CHECK-NOT: Name: .saved
 # CHECK: Name: .init_array
 # CHECK: Flags [ (0x10000002)
 # CHECK:   SHF_ALLOC

@@ -8,7 +8,7 @@
 #include <cstdint>
 
 namespace llvm::AVM {
-inline constexpr uint8_t RuntimeVersion = 5;
+inline constexpr uint8_t RuntimeVersion = 6;
 
 constexpr bool isPagedSRAMAddress(uint64_t Address) {
   return Address >= 0x0100 && Address < 0x0500;

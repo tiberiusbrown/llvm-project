@@ -1,32 +1,25 @@
 # RUN: llvm-mc -triple=avm -filetype=obj %s -o %t.o
 # RUN: llvm-readobj --file-headers --sections %t.o | FileCheck %s --check-prefix=SECTIONS
-# RUN: llvm-objdump -s -j .saved -j .saved.config -j .data -j .data.vars %t.o | FileCheck %s --check-prefix=CONTENTS
+# RUN: llvm-objdump -s -j .data -j .data.config -j .data.vars %t.o | FileCheck %s --check-prefix=CONTENTS
 
-.saved
+.data
 .zero 16
 .byte 1
 .zero 3
 .byte 5
 
-.section .saved.config,"aw",@progbits
-.zero 16
-
-.data
+.section .data.config,"aw",@progbits
 .zero 16
 
 .section .data.vars,"aw",@progbits
 .byte 7
 
 # SECTIONS: Flags [ (0x2)
-# SECTIONS: Name: .saved
+# SECTIONS: Name: .data
 # SECTIONS: Type: SHT_PROGBITS
 # SECTIONS: Flags [ (0x20000003)
 # SECTIONS: Size: 21
-# SECTIONS: Name: .saved.config
-# SECTIONS: Type: SHT_PROGBITS
-# SECTIONS: Flags [ (0x20000003)
-# SECTIONS: Size: 16
-# SECTIONS: Name: .data
+# SECTIONS: Name: .data.config
 # SECTIONS: Type: SHT_PROGBITS
 # SECTIONS: Flags [ (0x20000003)
 # SECTIONS: Size: 16
@@ -34,12 +27,10 @@
 # SECTIONS: Type: SHT_PROGBITS
 # SECTIONS: Flags [ (0x20000003)
 
-# CONTENTS: Contents of section .saved:
+# CONTENTS: Contents of section .data:
 # CONTENTS: 0000 00000000 00000000 00000000 00000000
 # CONTENTS: 0010 01000000 05
-# CONTENTS: Contents of section .saved.config:
-# CONTENTS: 0000 00000000 00000000 00000000 00000000
-# CONTENTS: Contents of section .data:
+# CONTENTS: Contents of section .data.config:
 # CONTENTS: 0000 00000000 00000000 00000000 00000000
 # CONTENTS: Contents of section .data.vars:
 # CONTENTS: 0000 07

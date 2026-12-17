@@ -48,7 +48,8 @@
 # RUN: llvm-mc -triple=avm -filetype=obj %t/script.s -o %t/script.o
 # RUN: ld.lld -T %t/good.ld %t/script.o -o %t/good.out
 # RUN: llvm-readobj --file-headers --sections %t/good.out | FileCheck %s --check-prefix=GOOD
-# RUN: not ld.lld -T %t/bad-saved.ld %t/script.o -o %t/bad-saved.out 2>&1 | FileCheck %s --check-prefix=BADSAVED
+# RUN: llvm-mc -triple=avm -filetype=obj %t/legacy.s -o %t/legacy.o
+# RUN: not ld.lld %t/script.o %t/legacy.o -e custom_entry -o %t/legacy.out 2>&1 | FileCheck %s --check-prefix=LEGACY
 # RUN: not ld.lld -T %t/bad-data.ld %t/script.o -o %t/bad-data.out 2>&1 | FileCheck %s --check-prefix=BADDATA
 # RUN: not ld.lld -T %t/bad-entry.ld %t/script.o -o %t/bad-entry.out 2>&1 | FileCheck %s --check-prefix=BADENTRY
 # RUN: llvm-mc -triple=avm -filetype=obj %t/range.s -o %t/range.o
@@ -65,12 +66,10 @@
 # LAYOUT: Type: Executable (0x2)
 # LAYOUT: Entry: 0x200
 # LAYOUT: ProgramHeaderCount: 0
-# LAYOUT: Name: .saved
-# LAYOUT-NEXT: Type: SHT_PROGBITS
-# LAYOUT: Address: 0x100
+# LAYOUT-NOT: Name: .saved
 # LAYOUT: Name: .data
 # LAYOUT-NEXT: Type: SHT_PROGBITS
-# LAYOUT: Address: 0x101
+# LAYOUT: Address: 0x100
 # LAYOUT: Name: .text
 # LAYOUT-NEXT: Type: SHT_PROGBITS
 # LAYOUT: Flags [ (0x10000006)
@@ -105,45 +104,36 @@
 # RELAX: Name: _start
 # RELAX-NEXT: Value: 0x102
 # MISSING: AVM entry symbol _start is undefined
-# BADENTRY: AVM entry symbol {{(_start|saved_entry)}} must be in an executable program-space section
-# GC: Name: .saved
-# GC: Address: 0x100
-# GC: Size: 1
+# BADENTRY: AVM entry symbol {{(_start|data_entry)}} must be in an executable program-space section
 # GC: Name: .data
-# GC: Address: 0x101
-# GC: Size: 1
+# GC: Address: 0x100
+# GC: Size: 2
 # GC: Name: .text
 # GC: Address: 0x200
-# GC: Name: live_saved
+# GC: Name: live_first
 # GC: Name: live_data
-# GC-NOT: Name: dead_saved
+# GC-NOT: Name: dead_first
 # GC-NOT: Name: dead_data
 # MULTI: Entry: 0x200
-# MULTI: Name: .saved
-# MULTI: Address: 0x100
 # MULTI: Name: .data
-# MULTI: Address: 0x101
+# MULTI: Address: 0x100
 # MULTI: Name: function
 # MULTI: Value: 0x20C
 # MULTI: Name: moved
 # MULTI: Value: 0x20D
 # MULTIBYTES: Contents of section .text:
 # MULTIBYTES: 0200 d40a0001 01010d02 00000000 00000000
-# COMDAT: Name: .saved
-# COMDAT: Size: 1
 # COMDAT: Name: .data
-# COMDAT: Size: 1
+# COMDAT: Size: 2
 # COMDAT: Name: group_symbol
 # COMDAT-NEXT: Value: 0x204
 # GOOD: Entry: 0x300
-# GOOD: Name: .saved
-# GOOD: Address: 0x100
 # GOOD: Name: .data
-# GOOD: Address: 0x101
+# GOOD: Address: 0x100
 # GOOD: Name: .text
 # GOOD: Address: 0x300
-# BADSAVED: AVM .saved must begin at data address 0x100
-# BADDATA: AVM .data must begin at data address 0x101
+# LEGACY: AVM no longer supports .saved.state
+# BADDATA: AVM .data must begin at data address 0x100
 # HIGH: Entry: 0xFFFFFF
 # CROSS: Name: .text
 # CROSS: Address: 0xFFFF
@@ -164,7 +154,7 @@ _start:
   .progptr _start
 .section .fini_array.100,"a",@fini_array
   .progptr _start
-.section .saved.state,"aw",@progbits
+.section .data.state,"aw",@progbits
   .byte 3
 .section .data.runtime,"aw",@progbits
   .byte 4
@@ -247,13 +237,13 @@ _start:
 .text
 .globl _start
 _start:
-  .short live_saved
+  .short live_first
   .short live_data
 
 #--- gc-live.s
-.section .saved.live,"aw",@progbits
-.globl live_saved
-live_saved:
+.section .data.first,"aw",@progbits
+.globl live_first
+live_first:
   .byte 0
 .section .data.live,"aw",@progbits
 .globl live_data
@@ -261,9 +251,9 @@ live_data:
   .byte 0
 
 #--- gc-dead.s
-.section .saved.dead,"aw",@progbits
-.globl dead_saved
-dead_saved:
+.section .data.dead_first,"aw",@progbits
+.globl dead_first
+dead_first:
   .byte 0
 .section .data.dead,"aw",@progbits
 .globl dead_data
@@ -295,7 +285,7 @@ moved:
   .byte 0
 
 #--- multi-c.s
-.section .saved.state,"aw",@progbits
+.section .data.state,"aw",@progbits
 .globl state
 state:
   .byte 0
@@ -311,7 +301,7 @@ _start:
   jmp group_symbol
 
 #--- comdat-a.s
-.section .saved.group,"awG",@progbits,group_symbol,comdat
+.section .data.group_first,"awG",@progbits,group_symbol,comdat
   .byte 1
 .section .data.group,"awG",@progbits,group_symbol,comdat
   .byte 2
@@ -321,7 +311,7 @@ group_symbol:
   .byte 3
 
 #--- comdat-b.s
-.section .saved.group,"awG",@progbits,group_symbol,comdat
+.section .data.group_first,"awG",@progbits,group_symbol,comdat
   .byte 4
 .section .data.group,"awG",@progbits,group_symbol,comdat
   .byte 5
@@ -331,11 +321,10 @@ group_symbol:
   .byte 6
 
 #--- script.s
-.saved
-.globl saved_entry
-saved_entry:
-  .byte 0
 .data
+.globl data_entry
+data_entry:
+  .byte 0
   .byte 0
 .text
 .globl custom_entry
@@ -344,19 +333,19 @@ custom_entry:
 
 #--- good.ld
 ENTRY(custom_entry)
-SECTIONS { .saved 0x100 : { *(.saved) } .data 0x101 : { *(.data) } .text 0x300 : { *(.text) } }
+SECTIONS { .data 0x100 : { *(.data) } .text 0x300 : { *(.text) } }
 
-#--- bad-saved.ld
-ENTRY(custom_entry)
-SECTIONS { .saved 0x101 : { *(.saved) } .data 0x102 : { *(.data) } .text 0x300 : { *(.text) } }
+#--- legacy.s
+.section .saved.state,"aw",@progbits
+.byte 0
 
 #--- bad-data.ld
 ENTRY(custom_entry)
-SECTIONS { .saved 0x100 : { *(.saved) } .data 0x102 : { *(.data) } .text 0x300 : { *(.text) } }
+SECTIONS { .data 0x102 : { *(.data) } .text 0x300 : { *(.text) } }
 
 #--- bad-entry.ld
-ENTRY(saved_entry)
-SECTIONS { .saved 0x100 : { *(.saved) } .data 0x101 : { *(.data) } .text 0x300 : { *(.text) } }
+ENTRY(data_entry)
+SECTIONS { .data 0x100 : { *(.data) } .text 0x300 : { *(.text) } }
 
 #--- range.s
 .text

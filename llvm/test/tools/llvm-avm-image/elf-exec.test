@@ -4,16 +4,26 @@
 # RUN: llvm-avm-image %t/input.elf -o %t/image.bin
 # RUN: llvm-avm-image --output %t/image-again.bin %t/input.elf
 # RUN: cmp %t/image.bin %t/image-again.bin
-# RUN: %python %S/Inputs/check-image.py %t/image.bin 1 3
+# RUN: %python %S/Inputs/check-image.py %t/image.bin 3
 # RUN: llvm-avm-image %t/input.elf -o %t/game.arduboy --interpreter %t/interp.hex --title 'A "title"' --description 'Line one' --author Tester --genre Demo --game-version 2.0
 # RUN: %python %S/Inputs/check-arduboy.py %t/game.arduboy %t/image.bin %t/interp.hex
 # RUN: not llvm-avm-image %t/input.elf -o %t/missing.arduboy --interpreter %t/absent.hex 2>&1 | FileCheck %s --check-prefix=MISSING-HEX
 # RUN: llvm-mc -triple=avm -filetype=obj %t/minimal.s -o %t/minimal.o
-# RUN: ld.lld %t/minimal.o -o %t/minimal.elf
+# RUN: ld.lld --gc-sections %t/minimal.o -o %t/minimal.elf
 # RUN: llvm-avm-image %t/minimal.elf -o %t/minimal.bin
-# RUN: %python %S/Inputs/check-image.py %t/minimal.bin 0 0
+# RUN: %python %S/Inputs/check-image.py %t/minimal.bin 0
 # RUN: llvm-avm-image %t/minimal.elf -o %t/minimal.arduboy --interpreter %t/interp.hex
 # RUN: %python %S/Inputs/check-arduboy.py %t/minimal.arduboy %t/minimal.bin %t/interp.hex --no-save
+# RUN: llvm-mc -triple=avm -filetype=obj %t/load-only.s -o %t/load-only.o
+# RUN: ld.lld --strip-all %t/load-only.o -o %t/load-only.elf
+# RUN: llvm-avm-image %t/load-only.elf -o %t/load-only.bin
+# RUN: llvm-avm-image %t/load-only.elf -o %t/load-only.arduboy --interpreter %t/interp.hex
+# RUN: %python %S/Inputs/check-arduboy.py %t/load-only.arduboy %t/load-only.bin %t/interp.hex --default-title load-only
+# RUN: llvm-mc -triple=avm -filetype=obj %t/exists-only.s -o %t/exists-only.o
+# RUN: ld.lld %t/exists-only.o -o %t/exists-only.elf
+# RUN: llvm-avm-image %t/exists-only.elf -o %t/exists-only.bin
+# RUN: llvm-avm-image %t/exists-only.elf -o %t/exists-only.arduboy --interpreter %t/interp.hex
+# RUN: %python %S/Inputs/check-arduboy.py %t/exists-only.arduboy %t/exists-only.bin %t/interp.hex --default-title exists-only
 # RUN: %python -c "import base64, sys; open(sys.argv[1], 'wb').write(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAsTj2FAAAAABJRU5ErkJggg=='))" "%t/title screen.png"
 # RUN: llvm-avm-image %t/minimal.elf -o %t/screen.arduboy --interpreter %t/interp.hex --screenshot "%t/title screen.png"
 # RUN: %python %S/Inputs/check-arduboy.py %t/screen.arduboy %t/minimal.bin %t/interp.hex --no-save --screenshot "%t/title screen.png"
@@ -24,7 +34,7 @@
 # RUN: llvm-mc -triple=avm -filetype=obj %t/high.s -o %t/high.o
 # RUN: ld.lld -T %t/exact.ld %t/high.o -o %t/exact.elf
 # RUN: llvm-avm-image %t/exact.elf -o %t/exact.bin
-# RUN: %python %S/Inputs/check-image.py %t/exact.bin 0 0 65535
+# RUN: %python %S/Inputs/check-image.py %t/exact.bin 0 65535
 # RUN: ld.lld -T %t/too-large.ld %t/high.o -o %t/too-large.elf
 # RUN: not llvm-avm-image %t/too-large.elf -o %t/too-large.bin 2>&1 | FileCheck %s --check-prefix=TOO-LARGE
 
@@ -42,7 +52,7 @@
 .text
 .globl _start
 _start:
-  .byte 0xaa, 0xbb
+  sys save
 .section .rodata.extra,"a",@progbits
   .byte 0xcc
 .section .rodata.custom,"a",@progbits
@@ -51,7 +61,7 @@ _start:
   .progptr _start
 .section .fini_array,"a",@fini_array
   .progptr _start
-.section .saved.settings,"aw",@progbits
+.section .data.settings,"aw",@progbits
   .byte 0x11
 .section .data.runtime,"aw",@progbits
   .byte 0x00, 0x22
@@ -60,7 +70,28 @@ _start:
 .text
 .globl _start
 _start:
-  .byte 0
+  ldi16 r4, 0x2cd7
+  ldi16 r5, %lo16(lookalike)
+  ret
+.section .text.discarded,"ax"
+  sys save
+.section .rodata.extra,"a"
+lookalike:
+  .byte 0xd7, 0x2d
+
+#--- load-only.s
+.text
+.globl _start
+_start:
+  sys load
+  ret
+
+#--- exists-only.s
+.text
+.globl _start
+_start:
+  sys save_exists
+  ret
 
 #--- high.s
 .text

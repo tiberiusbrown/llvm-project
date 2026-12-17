@@ -420,10 +420,8 @@ void MCObjectFileInfo::initELFMCObjectFileInfo(const Triple &T, bool Large) {
   const unsigned AVMDataSpace = IsAVM ? ELF::SHF_AVM_DATASPACE : 0;
 
   // AVM has no runtime .bss. Its static storage is explicitly initialized in
-  // the writable .saved and .data PROGBITS sections.
+  // the writable .data PROGBITS section.
   if (IsAVM) {
-    Ctx->getELFSection(".saved", ELF::SHT_PROGBITS,
-                       ELF::SHF_WRITE | ELF::SHF_ALLOC | AVMDataSpace);
     BSSSection = nullptr;
   } else {
     BSSSection = Ctx->getELFSection(".bss", ELF::SHT_NOBITS,

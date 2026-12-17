@@ -7,7 +7,7 @@
 # RUN: llvm-mc -triple=avm -filetype=obj %t/trap.s -o %t/trap.o
 # RUN: ld.lld -T %t/trap.ld %t/trap.o -o %t/trap.elf
 # RUN: llvm-avm-image %t/trap.elf -o %t/trap.bin
-# RUN: %python %S/Inputs/check-image.py %t/trap.bin 0 0
+# RUN: %python %S/Inputs/check-image.py %t/trap.bin 0
 # RUN: %python %S/Inputs/check-trap.py %t/trap.bin 0x1002
 
 # RUN: llvm-mc -triple=avm -filetype=obj %t/data.s -o %t/data.o

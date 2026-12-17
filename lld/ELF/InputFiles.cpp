@@ -877,7 +877,7 @@ void ObjFile<ELFT>::initializeSections(bool ignoreComdats,
                              (SHF_AVM_PROGSPACE | SHF_AVM_DATASPACE);
       if (type == SHT_NOBITS || name.starts_with(".bss"))
         Err(ctx) << this << ": AVM does not support allocated NOBITS or .bss "
-                 << "storage; emit explicit zero bytes in .saved or .data";
+                 << "storage; emit explicit zero bytes in .data";
       if (space == (SHF_AVM_PROGSPACE | SHF_AVM_DATASPACE))
         Err(ctx) << this << ": AVM allocated section " << name
                  << " has both program-space and data-space flags";
@@ -890,8 +890,10 @@ void ObjFile<ELFT>::initializeSections(bool ignoreComdats,
                  << " must not be executable";
       if (sec.sh_flags & SHF_TLS)
         Err(ctx) << this << ": TLS sections are unsupported for AVM";
-      if (name == ".saved" || name.starts_with(".saved.") ||
-          name == ".data" || name.starts_with(".data.")) {
+      if (name == ".saved" || name.starts_with(".saved."))
+        Err(ctx) << this << ": AVM no longer supports " << name
+                 << "; use .data and pass a RAM buffer to the save services";
+      if (name == ".data" || name.starts_with(".data.")) {
         const uint64_t required =
             SHF_ALLOC | SHF_WRITE | SHF_AVM_DATASPACE;
         if (type != SHT_PROGBITS || (sec.sh_flags & required) != required ||

@@ -7,7 +7,7 @@
 # RUN: llvm-mc -triple=avm -filetype=obj %t/names.s -o %t/names.o
 # RUN: ld.lld -T %t/layout.ld %t/names.o -o %t/names.elf
 # RUN: llvm-avm-image %t/names.elf -o %t/names.bin
-# RUN: %python %S/Inputs/check-image.py %t/names.bin 0 0
+# RUN: %python %S/Inputs/check-image.py %t/names.bin 0
 # RUN: %python %S/Inputs/dump-crash.py --strings %t/names.bin | FileCheck %s --check-prefix=PREFIX
 # PREFIX:      string 0x0000 prefix=7F
 # PREFIX-NEXT: string 0x0081 prefix=80 01

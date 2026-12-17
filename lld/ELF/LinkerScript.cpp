@@ -123,7 +123,7 @@ StringRef LinkerScript::getOutputSectionName(const InputSectionBase *s) const {
   // When zKeepDataSectionPrefix is true, keep .hot and .unlikely suffixes
   // in data sections.
   static constexpr StringRef dataSectionPrefixes[] = {
-      ".data.rel.ro", ".saved", ".data", ".rodata", ".bss.rel.ro", ".bss",
+      ".data.rel.ro", ".data", ".rodata", ".bss.rel.ro", ".bss",
   };
 
   // If keep-data-section-prefix is enabled, map hot-prefixed data sections
@@ -252,11 +252,9 @@ void LinkerScript::createAVMDefaultLayout() {
     return &osec;
   };
 
-  OutputSection *saved = add(".saved", {".saved", ".saved.*"},
-                             [] { return ExprValue(0x100); });
   OutputSection *data = add(
       ".data", {".data.avm_local_dtor_slot.*"},
-      [saved] { return ExprValue(0x100 + saved->size); });
+      [] { return ExprValue(0x100); });
   data->flags = SHF_ALLOC | SHF_WRITE | SHF_AVM_DATASPACE;
   auto slotBound = [&](StringRef name) {
     auto *cmd = make<SymbolAssignment>(
@@ -339,13 +337,13 @@ void LinkerScript::createAVMDefaultLayout() {
                                      std::max<uint64_t>(rtti->addralign, 1)));
   };
   OutputSection *text = add(".text", {".text", ".text.*"}, {});
-  text->addrExpr = [saved, data, flash, rtti, text] {
+  text->addrExpr = [data, flash, rtti, text] {
     if (rtti->size)
       return ExprValue(alignToPowerOf2(rtti->addr + rtti->size, text->addralign));
     if (flash->size)
       return ExprValue(alignToPowerOf2(0x500 + flash->size, text->addralign));
     return ExprValue(alignToPowerOf2(
-        alignToPowerOf2(0x100 + saved->size + data->size, 0x100),
+        alignToPowerOf2(0x100 + data->size, 0x100),
         text->addralign));
   };
   add(".rodata", {".rodata", ".rodata.*"}, {});

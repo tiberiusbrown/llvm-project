@@ -8,6 +8,7 @@ parser.add_argument("archive_path")
 parser.add_argument("image_path")
 parser.add_argument("hex_path")
 parser.add_argument("--no-save", action="store_true")
+parser.add_argument("--default-title")
 parser.add_argument("--screenshot", type=Path)
 args = parser.parse_args()
 has_save = not args.no_save
@@ -30,14 +31,14 @@ with zipfile.ZipFile(args.archive_path) as archive:
         assert archive.read("screenshot.png") == args.screenshot.read_bytes()
     else:
         assert "screenshots" not in info
-    if has_save:
+    if has_save and not args.default_title:
         assert info["title"] == 'A "title"'
         assert info["description"] == "Line one"
         assert info["author"] == "Tester"
         assert info["genre"] == "Demo"
         assert info["version"] == "2.0"
     else:
-        assert info["title"] == "minimal"
+        assert info["title"] == (args.default_title or "minimal")
         assert info["author"] == "Unknown"
         assert info["version"] == "1.0"
     binary = {

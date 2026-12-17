@@ -11,14 +11,11 @@
 # LAYOUT: Type: Executable (0x2)
 # LAYOUT: Entry: 0x200
 # LAYOUT: ProgramHeaderCount: 0
-# LAYOUT: Name: .saved
-# LAYOUT-NEXT: Type: SHT_PROGBITS
-# LAYOUT: Address: 0x100
-# LAYOUT: Size: 1
+# LAYOUT-NOT: Name: .saved
 # LAYOUT: Name: .data
 # LAYOUT-NEXT: Type: SHT_PROGBITS
-# LAYOUT: Address: 0x101
-# LAYOUT: Size: 1
+# LAYOUT: Address: 0x100
+# LAYOUT: Size: 2
 # LAYOUT: Name: .text
 # LAYOUT-NEXT: Type: SHT_PROGBITS
 # LAYOUT: Address: 0x200
@@ -36,7 +33,7 @@ _start:
   .short runtime
 
 #--- data.s
-.section .saved.state,"aw",@progbits
+.section .data.state,"aw",@progbits
 .globl state
 state:
   .byte 0x12

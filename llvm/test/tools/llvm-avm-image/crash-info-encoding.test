@@ -12,7 +12,7 @@
 # RUN: llvm-mc -triple=avm -filetype=obj %t/deltas.s -o %t/deltas.o
 # RUN: ld.lld -T %t/layout.ld %t/deltas.o -o %t/deltas.elf
 # RUN: llvm-avm-image %t/deltas.elf -o %t/deltas.bin
-# RUN: %python %S/Inputs/check-image.py %t/deltas.bin 0 0
+# RUN: %python %S/Inputs/check-image.py %t/deltas.bin 0
 # RUN: %python %S/Inputs/dump-crash.py --records %t/deltas.bin | FileCheck %t/deltas.checks
 # RUN: %python %S/Inputs/dump-crash.py --boundaries %t/deltas.bin | FileCheck %t/deltas.checks.probes
 # RUN: %python %S/Inputs/dump-crash.py %t/deltas.bin | FileCheck %t/deltas.checks.summary
@@ -113,7 +113,7 @@
 # RUN: llvm-mc -triple=avm -filetype=obj %t/opcodes.s -o %t/opcodes.o
 # RUN: ld.lld -T %t/base100.ld %t/opcodes.o -o %t/opcodes.elf
 # RUN: llvm-avm-image %t/opcodes.elf -o %t/opcodes.bin
-# RUN: %python %S/Inputs/check-image.py %t/opcodes.bin 0 0
+# RUN: %python %S/Inputs/check-image.py %t/opcodes.bin 0
 # RUN: %python %S/Inputs/dump-crash.py --records %t/opcodes.bin | FileCheck %t/opcodes.checks
 # RUN: %python %S/Inputs/dump-crash.py --boundaries %t/opcodes.bin | FileCheck %t/opcodes.checks.probes
 # RUN: %python %S/Inputs/dump-crash.py %t/opcodes.bin | FileCheck %t/opcodes.checks.summary

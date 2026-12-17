@@ -16,9 +16,6 @@ data_object:
   .short 2
   .progptr function
 
-.saved
-  .zero 3
-
 .section .init_array,"a",@init_array
   .progptr function
 
@@ -62,11 +59,7 @@ data_object:
 # CHECK: Type: SHT_RELA
 # CHECK: Flags [ (0x40)
 
-# CHECK: Name: .saved
-# CHECK: Type: SHT_PROGBITS
-# CHECK: Flags [ (0x20000003)
-# CHECK: SHF_ALLOC
-# CHECK: SHF_WRITE
+# CHECK-NOT: Name: .saved
 
 # CHECK: Name: .init_array
 # CHECK: Type: SHT_INIT_ARRAY
