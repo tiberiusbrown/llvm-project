@@ -1,14 +1,22 @@
-// RUN: %clang --target=avm-unknown-arduboyfx -O2 -fomit-frame-pointer \
+// RUN: %clang --target=avm-unknown-arduboyfx -ffreestanding -O2 -fomit-frame-pointer \
 // RUN:   -S -emit-llvm %s -o - \
 // RUN:   | FileCheck %s --check-prefix=IR
-// RUN: %clang --target=avm-unknown-arduboyfx -O2 -fomit-frame-pointer \
+// RUN: %clang --target=avm-unknown-arduboyfx -ffreestanding -O2 -fomit-frame-pointer \
 // RUN:   -S %s -o - \
 // RUN:   | FileCheck %s --check-prefix=ASM
-// RUN: %clang --target=avm-unknown-arduboyfx -x c++ -std=c++17 -O2 \
+// RUN: %clang --target=avm-unknown-arduboyfx -ffreestanding -x c++ -std=c++17 -O2 \
 // RUN:   -fomit-frame-pointer -S -emit-llvm %s -o - \
 // RUN:   | FileCheck %s --check-prefix=IR
-// RUN: %clang --target=avm-unknown-arduboyfx -x c++ -std=c++17 -O2 \
+// RUN: %clang --target=avm-unknown-arduboyfx -ffreestanding -x c++ -std=c++17 -O2 \
 // RUN:   -fomit-frame-pointer -S %s -o - | FileCheck %s --check-prefix=ASM
+// Hosted, the library names mean the builtins, so their calls reach the syscalls
+// without going through the runtime wrappers.
+// RUN: %clang --target=avm-unknown-arduboyfx -O2 -fomit-frame-pointer \
+// RUN:   -S %s -o - | FileCheck %s --check-prefix=HOSTED
+// HOSTED-LABEL: ordinary_fill:
+// HOSTED:       sys memset
+// HOSTED-LABEL: ordinary_move:
+// HOSTED:       sys memmove
 
 typedef unsigned int size_t;
 

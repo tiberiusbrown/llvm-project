@@ -149,6 +149,16 @@ static void initializeLibCalls(TargetLibraryInfoImpl &TLI, const Triple &T,
                                VectorLibrary VecLib) {
   // Set IO unlocked variants as unavailable
   // Set them as available per system below
+  // The AVM C library omits these POSIX and BSD extensions, so optimizations
+  // must not introduce calls to them.
+  if (T.getArch() == Triple::avm) {
+    for (LibFunc F :
+         {LibFunc_stpcpy, LibFunc_stpncpy, LibFunc_strlcpy, LibFunc_strlcat,
+          LibFunc_mempcpy, LibFunc_memrchr, LibFunc_bcmp, LibFunc_ffs,
+          LibFunc_ffsl, LibFunc_ffsll, LibFunc_toascii, LibFunc_isascii})
+      TLI.setUnavailable(F);
+  }
+
   TLI.setUnavailable(LibFunc_getc_unlocked);
   TLI.setUnavailable(LibFunc_getchar_unlocked);
   TLI.setUnavailable(LibFunc_putc_unlocked);

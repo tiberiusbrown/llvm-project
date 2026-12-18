@@ -612,7 +612,7 @@ static Error normalizeAVMCRTEntryCallingConventions(Module &M) {
       }))
     return Error::success();
 
-  for (Instruction &I : instructions(Start)) {
+  for (Instruction &I : llvm::make_early_inc_range(instructions(Start))) {
     auto *Call = dyn_cast<CallBase>(&I);
     if (!Call)
       continue;
@@ -625,6 +625,25 @@ static Error normalizeAVMCRTEntryCallingConventions(Module &M) {
     if (Name != "main" && Name != "setup" && Name != "loop" &&
         Name != "avm_test_main")
       continue;
+
+    // The CRT calls main without arguments. One that takes parameters ignores
+    // what it receives (Clang sets them on entry), so supply placeholders to
+    // make the call match and let main be inlined.
+    if (auto *Direct = dyn_cast<CallInst>(Call);
+        Direct && Name == "main" && !Callee->arg_empty() &&
+        !Callee->isVarArg() && Call->arg_empty() &&
+        Call->getType() == Callee->getReturnType()) {
+      SmallVector<Value *, 3> Args;
+      for (Type *Ty : Callee->getFunctionType()->params())
+        Args.push_back(Constant::getNullValue(Ty));
+      CallInst *WithArgs = CallInst::Create(Callee->getFunctionType(), Callee,
+                                            Args, "", Direct->getIterator());
+      WithArgs->setDebugLoc(Direct->getDebugLoc());
+      WithArgs->takeName(Direct);
+      Direct->replaceAllUsesWith(WithArgs);
+      Direct->eraseFromParent();
+      Call = WithArgs;
+    }
 
     if (Call->getFunctionType() != Callee->getFunctionType())
       return createStringError("AVM CRT entry point '%s' has an incompatible "

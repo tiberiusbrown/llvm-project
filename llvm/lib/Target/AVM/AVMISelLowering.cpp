@@ -56,6 +56,31 @@ static void configureAVMLibcalls(SetLibcallImpl SetImpl) {
   SetImpl(RTLIB::ROUND_F32, RTLIB::impl_roundf);
   SetImpl(RTLIB::FMIN_F32, RTLIB::impl_fminf);
   SetImpl(RTLIB::FMAX_F32, RTLIB::impl_fmaxf);
+  // Hosted compilation turns calls to <math.h> into intrinsics, which have to
+  // find their way back to the runtime.
+  SetImpl(RTLIB::ACOS_F32, RTLIB::impl_acosf);
+  SetImpl(RTLIB::ASIN_F32, RTLIB::impl_asinf);
+  SetImpl(RTLIB::ATAN_F32, RTLIB::impl_atanf);
+  SetImpl(RTLIB::SINH_F32, RTLIB::impl_sinhf);
+  SetImpl(RTLIB::COSH_F32, RTLIB::impl_coshf);
+  SetImpl(RTLIB::TANH_F32, RTLIB::impl_tanhf);
+  SetImpl(RTLIB::EXP2_F32, RTLIB::impl_exp2f);
+  SetImpl(RTLIB::EXP10_F32, RTLIB::impl_exp10f);
+  SetImpl(RTLIB::LDEXP_F32, RTLIB::impl_ldexpf);
+  SetImpl(RTLIB::FREXP_F32, RTLIB::impl_frexpf);
+  SetImpl(RTLIB::MODF_F32, RTLIB::impl_modff);
+  SetImpl(RTLIB::POWI_F32, RTLIB::impl___powisf2);
+  SetImpl(RTLIB::RINT_F32, RTLIB::impl_rintf);
+  SetImpl(RTLIB::NEARBYINT_F32, RTLIB::impl_nearbyintf);
+  SetImpl(RTLIB::ROUNDEVEN_F32, RTLIB::impl_roundevenf);
+  SetImpl(RTLIB::LRINT_F32, RTLIB::impl_lrintf);
+  SetImpl(RTLIB::LLRINT_F32, RTLIB::impl_llrintf);
+  SetImpl(RTLIB::LROUND_F32, RTLIB::impl_lroundf);
+  SetImpl(RTLIB::LLROUND_F32, RTLIB::impl_llroundf);
+  SetImpl(RTLIB::FMINIMUM_F32, RTLIB::impl_fminimumf);
+  SetImpl(RTLIB::FMAXIMUM_F32, RTLIB::impl_fmaximumf);
+  SetImpl(RTLIB::FMINIMUM_NUM_F32, RTLIB::impl_fminimum_numf);
+  SetImpl(RTLIB::FMAXIMUM_NUM_F32, RTLIB::impl_fmaximum_numf);
   SetImpl(RTLIB::FPTOSINT_F32_I32, RTLIB::impl___fixsfsi);
   SetImpl(RTLIB::FPTOUINT_F32_I32, RTLIB::impl___fixunssfsi);
   SetImpl(RTLIB::SINTTOFP_I32_F32, RTLIB::impl___floatsisf);

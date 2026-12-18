@@ -82,7 +82,6 @@ DerivedArgList *AVM::TranslateArgs(const DerivedArgList &Args, BoundArch,
   };
 
   // Put defaults first so explicit command-line options take precedence.
-  Add(options::OPT_ffreestanding);
   Add(options::OPT_fomit_frame_pointer);
   Add(options::OPT_fno_stack_protector);
   Add(options::OPT_fno_unwind_tables);

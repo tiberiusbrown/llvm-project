@@ -25,6 +25,19 @@
 ; RUN: not ld.lld -e _start %t/crt.o %t/wrong-cc.o %t/opaque.o -o %t/bad 2>&1 | FileCheck %s --check-prefix=BAD-CC
 ; RUN: sed 's/void @setup()/void @setup(i16 %arg)/' %t/app.ll | llvm-as -o %t/wrong-type.o
 ; RUN: not ld.lld -e _start %t/crt.o %t/wrong-type.o %t/opaque.o -o %t/bad 2>&1 | FileCheck %s --check-prefix=BAD-TYPE
+; The CRT calls main without arguments. A main with parameters, which it sets
+; itself, receives placeholders so that it can still be inlined.
+; RUN: sed 's/@main() addrspace(1) {/@main(i16 %argc, ptr %argv) addrspace(1) {/' %t/app.ll | llvm-as -o %t/with-args.o
+; RUN: ld.lld --lto-O0 --save-temps -e _start %t/crt.o %t/with-args.o %t/opaque.o -o %t/with-args
+; RUN: llvm-dis %t/with-args.0.4.opt.bc -o - | FileCheck %s --check-prefix=ARGS
+; RUN: ld.lld --lto-O2 --save-temps -e _start %t/crt.o %t/with-args.o %t/opaque.o -o %t/with-args-inlined
+; RUN: llvm-dis %t/with-args-inlined.0.4.opt.bc -o - | FileCheck %s --check-prefix=ARGS-INLINED
+; ARGS-LABEL: define {{.*}} @_start(
+; ARGS: call addrspace(1) i16 @main(i16 0, ptr null)
+; ARGS-INLINED-LABEL: define {{.*}} @_start(
+; ARGS-INLINED: @escape(ptr addrspace(1) {{[^@]*}}@main)
+; ARGS-INLINED-NEXT: store volatile i8 42, ptr @sink
+
 ; RUN: llvm-as %t/noreturn.ll -o %t/noreturn.o
 ; RUN: ld.lld --lto-O2 --save-temps -e _start %t/noreturn.o %t/opaque.o -o %t/noreturn
 ; RUN: llvm-dis %t/noreturn.0.4.opt.bc -o - | FileCheck %s --check-prefix=NORETURN

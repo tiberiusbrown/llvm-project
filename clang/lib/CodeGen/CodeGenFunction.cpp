@@ -1307,6 +1307,27 @@ void CodeGenFunction::StartFunction(GlobalDecl GD, QualType RetTy,
 
   EmitFunctionProlog(*CurFnInfo, CurFn, Args);
 
+  // There is no command line on AVM, and the startup code passes main nothing.
+  // A main that takes parameters sets them itself, so others pay nothing: argc
+  // is 0, and argv (with envp) is an empty, null-terminated array.
+  if (FD && FD->isMain() && FD->getNumParams() >= 2 &&
+      getTarget().getTriple().getArch() == llvm::Triple::avm) {
+    auto *Empty = CGM.getModule().getOrInsertGlobal(
+        "__avm_empty_argv", Int8PtrTy, [&] {
+          return new llvm::GlobalVariable(
+              CGM.getModule(), Int8PtrTy, /*isConstant=*/false,
+              llvm::GlobalValue::LinkOnceODRLinkage,
+              llvm::Constant::getNullValue(Int8PtrTy), "__avm_empty_argv");
+        });
+    for (unsigned I = 0, E = FD->getNumParams(); I != E; ++I) {
+      const ParmVarDecl *Param = FD->getParamDecl(I);
+      llvm::Type *Type = ConvertType(Param->getType());
+      Builder.CreateStore(
+          I == 0 ? llvm::Constant::getNullValue(Type) : Empty,
+          GetAddrOfLocalVar(Param));
+    }
+  }
+
   if (const CXXMethodDecl *MD = dyn_cast_if_present<CXXMethodDecl>(D);
       MD && !MD->isStatic()) {
     bool IsInLambda =

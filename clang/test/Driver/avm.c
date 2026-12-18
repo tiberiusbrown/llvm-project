@@ -1,5 +1,10 @@
 // RUN: %clang -### --target=avm -c %s 2>&1 | FileCheck %s --check-prefix=DEFAULT
 // RUN: %clang -### --target=avm -mcpu=avm1 -c %s 2>&1 | FileCheck %s --check-prefix=MCpu
+// Hosted by default, so main has its standard meaning.
+// RUN: %clang -### --target=avm -c %s 2>&1 | FileCheck %s --check-prefix=HOSTED
+// HOSTED-NOT: "-ffreestanding"
+// RUN: %clang -### --target=avm -ffreestanding -c %s 2>&1 | FileCheck %s --check-prefix=FREESTANDING
+// FREESTANDING: "-ffreestanding"
 // RUN: %clang -### --target=avm -mtune=avm-interpreter-32u4-v1 -c %s 2>&1 | FileCheck %s --check-prefix=MTune
 // RUN: %clang -### --target=avm %s 2>&1 | FileCheck %s --check-prefix=LINK
 // RUN: not %clang --target=avm -mtune=unknown-avm-tune -c %s -o %t.o 2>&1 | FileCheck %s --check-prefix=INVALID
