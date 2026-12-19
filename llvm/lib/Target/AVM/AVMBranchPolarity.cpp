@@ -16,6 +16,79 @@ using namespace llvm;
 #define PASS_NAME "AVM measured branch polarity"
 
 namespace {
+static unsigned estimatedSize(const MachineInstr &MI, const AVMInstrInfo &TII) {
+  if (MI.getOpcode() == AVM::BR_CC_PSEUDO)
+    return AVM::Encoding::RelaxCondSize;
+  if (MI.getOpcode() == AVM::JMP_PSEUDO)
+    return AVM::Encoding::FarSize;
+  return TII.getInstSizeInBytes(MI);
+}
+
+// An entry guard can jump over its own shared epilogue, forcing the normal
+// path to jump back to it. Place the epilogue after the first returning
+// fallthrough path instead. No CFG edges, stack operations or CFI rows are
+// duplicated. AVMFinalControlFlow restores frame state after the moved return.
+static bool placeSharedReturn(MachineFunction &MF, const AVMInstrInfo &TII,
+                              const MachineBranchProbabilityInfo &MBPI) {
+  if (MF.empty() || MF.getFunction().hasOptNone())
+    return false;
+  MachineBasicBlock &Entry = MF.front();
+  MachineBasicBlock *Exit = Entry.getNextNode();
+  if (!Exit || !Exit->succ_empty() || Exit->pred_size() < 3 ||
+      Exit->isEHPad() || Exit->hasAddressTaken() ||
+      Exit->hasLabelMustBeEmitted() || Exit->getAlignment() > Align(1) ||
+      !Exit->sameSection(&Entry))
+    return false;
+  MachineBasicBlock *Body = Exit->getNextNode();
+  auto Guard = Entry.getLastNonDebugInstr();
+  if (!Body || Entry.succ_size() != 2 || !Entry.isSuccessor(Exit) ||
+      !Entry.isSuccessor(Body) || Guard == Entry.end() ||
+      Guard != Entry.getFirstTerminator() || Guard->isBundled() ||
+      Guard->getOpcode() != AVM::BR_CC_PSEUDO ||
+      !Guard->getOperand(0).isMBB() || Guard->getOperand(0).getMBB() != Body ||
+      MBPI.getEdgeProbability(&Entry, Body) <
+          MBPI.getEdgeProbability(&Entry, Exit))
+    return false;
+
+  auto Ret = Exit->getLastNonDebugInstr();
+  if (Ret == Exit->end() || Ret->getOpcode() != AVM::RET_PSEUDO)
+    return false;
+  for (const MachineInstr &MI : *Exit)
+    if (MI.isBundled() || (!MI.isDebugInstr() && &MI != &*Ret &&
+                           !MI.getFlag(MachineInstr::FrameDestroy)))
+      return false;
+
+  // Keep the guard in short-branch range even before relaxation.
+  unsigned Span = 0;
+  for (MachineBasicBlock *B = Body; B; B = B->getNextNode()) {
+    if (B->isEHPad() || B->getAlignment() > Align(1) || !B->sameSection(Exit))
+      return false;
+    auto Jump = B->getLastNonDebugInstr();
+    for (MachineInstr &MI : *B) {
+      if (MI.isInlineAsm() || MI.isCFIInstruction())
+        return false;
+      Span += estimatedSize(MI, TII);
+      if (Span > 127)
+        return false;
+    }
+    if (Jump != B->end() && Jump->isBarrier()) {
+      if (B->succ_size() != 1 || !B->isSuccessor(Exit) || Jump->isBundled() ||
+          Jump->getOpcode() != AVM::JMP_PSEUDO ||
+          !Jump->getOperand(0).isMBB() || Jump->getOperand(0).getMBB() != Exit)
+        return false;
+      Guard->getOperand(0).setMBB(Exit);
+      MachineOperand &Cond = Guard->getOperand(1);
+      Cond.setImm(AVMCC::inverse(Cond.getImm()));
+      Exit->moveAfter(B);
+      Jump->eraseFromParent();
+      return true;
+    }
+    if (!B->getNextNode() || !B->isSuccessor(B->getNextNode()))
+      return false;
+  }
+  return false;
+}
+
 class AVMBranchPolarity final : public MachineFunctionPass {
 public:
   static char ID;
@@ -33,7 +106,7 @@ public:
     const MachineBranchProbabilityInfo &MBPI =
         getAnalysis<MachineBranchProbabilityInfoWrapperPass>().getMBPI();
 
-    bool Changed = false;
+    bool Changed = placeSharedReturn(MF, TII, MBPI);
     for (MachineBasicBlock &MBB : MF) {
       if (MBB.succ_size() != 2)
         continue;
@@ -124,14 +197,8 @@ public:
     uint64_t Offset = 0;
     for (const MachineBasicBlock &MBB : MF) {
       BlockOffsets[&MBB] = Offset;
-      for (const MachineInstr &MI : MBB) {
-        if (MI.getOpcode() == AVM::BR_CC_PSEUDO)
-          Offset += AVM::Encoding::RelaxCondSize;
-        else if (MI.getOpcode() == AVM::JMP_PSEUDO)
-          Offset += AVM::Encoding::FarSize;
-        else
-          Offset += TII.getInstSizeInBytes(MI);
-      }
+      for (const MachineInstr &MI : MBB)
+        Offset += estimatedSize(MI, TII);
     }
 
     auto IsRel8 = [&](const MachineBasicBlock &MBB,

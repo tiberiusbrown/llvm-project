@@ -1,0 +1,177 @@
+# RUN: llc -mtriple=avm-unknown-arduboyfx -mcpu=avm1 -O2 \
+# RUN:   -run-pass=avm-branch-polarity -verify-machineinstrs %s -o - \
+# RUN:   | FileCheck %s
+
+--- |
+  target triple = "avm-unknown-arduboyfx"
+  define i16 @shared_epilogue(i16 %x) { ret i16 %x }
+  define void @cold_continuation() { ret void }
+  define void @aligned_epilogue() { ret void }
+  define void @address_taken_epilogue() { ret void }
+...
+---
+name: shared_epilogue
+# The entry guard can fall through to the continuation. The first direct jump
+# becomes a fallthrough to the shared epilogue.
+# CHECK-LABEL: name: shared_epilogue
+# CHECK:       bb.0:
+# CHECK:       successors: %bb.1(0x40000000), %bb.2(0x40000000)
+# CHECK:       CMPIS8_PSEUDO $r4, 32, implicit-def $cc
+# CHECK-NEXT:  BR_CC_PSEUDO %bb.1, 3, implicit $cc
+# CHECK-NOT:   JMP_PSEUDO
+# CHECK:       bb.2:
+# CHECK:       BR_CC_PSEUDO %bb.4, 0, implicit $cc
+# CHECK:       bb.3:
+# CHECK:       successors: %bb.1(0x80000000)
+# CHECK:       $r4 = LDI8_PSEUDO 7
+# CHECK-NOT:   JMP_PSEUDO
+# CHECK:       bb.1:
+# CHECK:       frame-destroy ADJSP 8, implicit-def $sp, implicit $sp
+# CHECK-NEXT:  frame-destroy CFI_INSTRUCTION def_cfa_offset 5
+# CHECK-NEXT:  $r0 = frame-destroy POP16 implicit-def $sp, implicit $sp
+# CHECK-NEXT:  frame-destroy CFI_INSTRUCTION def_cfa_offset 3
+# CHECK-NEXT:  frame-destroy CFI_INSTRUCTION restore $r0
+# CHECK-NEXT:  RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4
+# CHECK:       bb.4:
+# CHECK:       JMP_PSEUDO %bb.1
+body: |
+  bb.0:
+    successors: %bb.1(0x40000000), %bb.2(0x40000000)
+    liveins: $r0, $r4
+
+    frame-setup PUSH16 killed $r0, implicit-def $sp, implicit $sp
+    frame-setup CFI_INSTRUCTION def_cfa_offset 5
+    frame-setup CFI_INSTRUCTION offset $r0, -5
+    frame-setup ADJSP -8, implicit-def $sp, implicit $sp
+    frame-setup CFI_INSTRUCTION def_cfa_offset 13
+    CMPIS8_PSEUDO $r4, 32, implicit-def $cc
+    BR_CC_PSEUDO %bb.2, 2, implicit $cc
+
+  bb.1:
+    liveins: $r4
+
+    frame-destroy ADJSP 8, implicit-def $sp, implicit $sp
+    frame-destroy CFI_INSTRUCTION def_cfa_offset 5
+    $r0 = frame-destroy POP16 implicit-def $sp, implicit $sp
+    frame-destroy CFI_INSTRUCTION def_cfa_offset 3
+    frame-destroy CFI_INSTRUCTION restore $r0
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4
+
+  bb.2:
+    successors: %bb.4(0x20000000), %bb.3(0x60000000)
+    liveins: $r4
+
+    CMPIS8_PSEUDO $r4, 16, implicit-def $cc
+    BR_CC_PSEUDO %bb.4, 0, implicit $cc
+
+  bb.3:
+    successors: %bb.1(0x80000000)
+
+    $r4 = LDI8_PSEUDO 7
+    JMP_PSEUDO %bb.1
+
+  bb.4:
+    successors: %bb.1(0x80000000)
+
+    $r4 = LDI8_PSEUDO 13
+    JMP_PSEUDO %bb.1
+...
+---
+name: cold_continuation
+# CHECK-LABEL: name: cold_continuation
+# CHECK:       BR_CC_PSEUDO %bb.2, 2, implicit $cc
+# CHECK:       bb.1:
+# CHECK:       frame-destroy ADJSP 8, implicit-def $sp, implicit $sp
+# CHECK:       bb.3:
+# CHECK:       JMP_PSEUDO %bb.1
+body: |
+  bb.0:
+    successors: %bb.1(0x60000000), %bb.2(0x20000000)
+    liveins: $r4
+
+    frame-setup ADJSP -8, implicit-def $sp, implicit $sp
+    CMPIS8_PSEUDO $r4, 32, implicit-def $cc
+    BR_CC_PSEUDO %bb.2, 2, implicit $cc
+
+  bb.1:
+    frame-destroy ADJSP 8, implicit-def $sp, implicit $sp
+    RET_PSEUDO implicit-def dead $sp, implicit $sp
+
+  bb.2:
+    successors: %bb.1(0x20000000), %bb.3(0x60000000)
+    liveins: $r4
+
+    CMPIS8_PSEUDO $r4, 16, implicit-def $cc
+    BR_CC_PSEUDO %bb.1, 0, implicit $cc
+
+  bb.3:
+    successors: %bb.1(0x80000000)
+
+    JMP_PSEUDO %bb.1
+...
+---
+name: aligned_epilogue
+# CHECK-LABEL: name: aligned_epilogue
+# CHECK:       BR_CC_PSEUDO %bb.2, 2, implicit $cc
+# CHECK:       bb.1 (align 4):
+# CHECK:       frame-destroy ADJSP 8, implicit-def $sp, implicit $sp
+# CHECK:       bb.3:
+# CHECK:       JMP_PSEUDO %bb.1
+body: |
+  bb.0:
+    successors: %bb.1(0x40000000), %bb.2(0x40000000)
+    liveins: $r4
+
+    frame-setup ADJSP -8, implicit-def $sp, implicit $sp
+    CMPIS8_PSEUDO $r4, 32, implicit-def $cc
+    BR_CC_PSEUDO %bb.2, 2, implicit $cc
+
+  bb.1 (align 4):
+    frame-destroy ADJSP 8, implicit-def $sp, implicit $sp
+    RET_PSEUDO implicit-def dead $sp, implicit $sp
+
+  bb.2:
+    successors: %bb.1(0x20000000), %bb.3(0x60000000)
+    liveins: $r4
+
+    CMPIS8_PSEUDO $r4, 16, implicit-def $cc
+    BR_CC_PSEUDO %bb.1, 0, implicit $cc
+
+  bb.3:
+    successors: %bb.1(0x80000000)
+
+    JMP_PSEUDO %bb.1
+...
+---
+name: address_taken_epilogue
+# CHECK-LABEL: name: address_taken_epilogue
+# CHECK:       BR_CC_PSEUDO %bb.2, 2, implicit $cc
+# CHECK:       bb.1 (machine-block-address-taken):
+# CHECK:       frame-destroy ADJSP 8, implicit-def $sp, implicit $sp
+# CHECK:       bb.3:
+# CHECK:       JMP_PSEUDO %bb.1
+body: |
+  bb.0:
+    successors: %bb.1(0x40000000), %bb.2(0x40000000)
+    liveins: $r4
+
+    frame-setup ADJSP -8, implicit-def $sp, implicit $sp
+    CMPIS8_PSEUDO $r4, 32, implicit-def $cc
+    BR_CC_PSEUDO %bb.2, 2, implicit $cc
+
+  bb.1 (machine-block-address-taken):
+    frame-destroy ADJSP 8, implicit-def $sp, implicit $sp
+    RET_PSEUDO implicit-def dead $sp, implicit $sp
+
+  bb.2:
+    successors: %bb.1(0x20000000), %bb.3(0x60000000)
+    liveins: $r4
+
+    CMPIS8_PSEUDO $r4, 16, implicit-def $cc
+    BR_CC_PSEUDO %bb.1, 0, implicit $cc
+
+  bb.3:
+    successors: %bb.1(0x80000000)
+
+    JMP_PSEUDO %bb.1
+...
