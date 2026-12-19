@@ -35,6 +35,7 @@ extern "C" LLVM_ABI LLVM_EXTERNAL_VISIBILITY void LLVMInitializeAVMTarget() {
   initializeAVMUnitStrideLoopsPass(PR);
   initializeAVMExitValuesPass(PR);
   initializeAVMConstantInitializersPass(PR);
+  initializeAVMConstantWidthsPass(PR);
   initializeAVMAggregateReturnsPass(PR);
   initializeAVMAggregateArgumentsPass(PR);
   initializeAVMDAGToDAGISelLegacyPass(PR);
@@ -164,6 +165,7 @@ public:
       addPass(createAVMAggregateReturnsPass());
       addPass(createAVMAggregateArgumentsPass());
       addPass(createAVMProgramMemoryWideningPass());
+      addPass(createAVMConstantWidthsPass());
       addPass(createInstructionCombiningPass());
       addPass(createAVMConstantInitializersPass());
     }

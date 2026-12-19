@@ -16,6 +16,7 @@ class PassRegistry;
 FunctionPass *createAVMISelDag(AVMTargetMachine &TM, CodeGenOptLevel OptLevel);
 ModulePass *createAVMStackTargetsPass();
 ModulePass *createAVMConstantInitializersPass();
+ModulePass *createAVMConstantWidthsPass();
 ModulePass *createAVMAggregateReturnsPass();
 ModulePass *createAVMAggregateArgumentsPass();
 FunctionPass *createAVMTailDuplicationPass(
@@ -42,6 +43,7 @@ FunctionPass *createAVMExpandSystemServicesPass();
 
 void initializeAVMAsmPrinterPass(PassRegistry &);
 void initializeAVMConstantInitializersPass(PassRegistry &);
+void initializeAVMConstantWidthsPass(PassRegistry &);
 void initializeAVMAggregateReturnsPass(PassRegistry &);
 void initializeAVMAggregateArgumentsPass(PassRegistry &);
 void initializeAVMTailDuplicationPass(PassRegistry &);

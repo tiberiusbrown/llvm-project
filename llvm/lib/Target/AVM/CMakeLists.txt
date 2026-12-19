@@ -26,6 +26,7 @@ add_llvm_target(AVMCodeGen
   AVMCanonicalizeBooleans.cpp
   AVMCompareLowering.cpp
   AVMConstantInitializers.cpp
+  AVMConstantWidths.cpp
   AVMCostModel.cpp
   AVMExitValues.cpp
   AVMExpandPseudoInsts.cpp
