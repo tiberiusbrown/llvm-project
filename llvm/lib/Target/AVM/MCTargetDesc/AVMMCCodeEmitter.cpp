@@ -879,10 +879,14 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
       error(MI, "expected stack register and unsigned 8-bit operand");
       return;
     }
-    const std::optional<unsigned> Reg = stackRegIndex(RegOperand.getReg());
+    const bool IsPair = MI.getOpcode() == AVM::LDSP32 ||
+                        MI.getOpcode() == AVM::STSP32;
+    const auto Reg = IsPair ? programPairIndex(RegOperand.getReg())
+                            : stackRegIndex(RegOperand.getReg());
     const int64_t Value = ValueOperand.getImm();
     if (!Reg || Value < 0 || Value > 255) {
-      error(MI, "expected full register r0-r7 and unsigned 8-bit operand");
+      error(MI, IsPair ? "expected register pair q0-q3 and unsigned 8-bit offset"
+                       : "expected full register r0-r7 and unsigned 8-bit operand");
       return;
     }
     emit8(Out, Encoding::DataPage);
@@ -1343,6 +1347,12 @@ public:
       return;
     case AVM::STSP16:
       emitStackU8(MI, Out, 0x38, true);
+      return;
+    case AVM::LDSP32:
+      emitStackU8(MI, Out, 0x78);
+      return;
+    case AVM::STSP32:
+      emitStackU8(MI, Out, 0x7c, true);
       return;
     case AVM::LDSP16_COMPACT:
       emitCompactStackWord(MI, Out, false);

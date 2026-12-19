@@ -352,6 +352,10 @@ AVMInstPrinter::getMnemonic(const MCInst &MI) const {
   case AVM::STSP16_COMPACT:
   case AVM::STSP16_SHORT:
     return {"stsp16", 0};
+  case AVM::LDSP32:
+    return {"ldsp32", 0};
+  case AVM::STSP32:
+    return {"stsp32", 0};
   case AVM::LDM8U:
   case AVM::LDM8U_PAGED:
     return {"ldm8u", 0};
@@ -744,6 +748,7 @@ void AVMInstPrinter::printInst(const MCInst *MI, uint64_t, StringRef Annot,
   case AVM::LDSP8U:
   case AVM::LDSP8S:
   case AVM::LDSP16:
+  case AVM::LDSP32:
     OS << '\t';
     printFullReg(MI->getOperand(0).getReg(), OS);
     OS << ", [sp+" << formatImm(MI->getOperand(1).getImm()) << ']';
@@ -757,6 +762,7 @@ void AVMInstPrinter::printInst(const MCInst *MI, uint64_t, StringRef Annot,
     break;
   case AVM::STSP8:
   case AVM::STSP16:
+  case AVM::STSP32:
     OS << "\t[sp+" << formatImm(MI->getOperand(0).getImm()) << "], ";
     printFullReg(MI->getOperand(1).getReg(), OS);
     break;

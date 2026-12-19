@@ -554,7 +554,8 @@ class AVMAsmParser final : public MCTargetAsmParser {
     if (IsStore && (parseSPMemory(Offset) || Parser.parseComma()))
       return true;
     const StringRef RegName = Parser.getTok().getString();
-    if (parseStackReg(Reg) ||
+    const bool IsPair = Opcode == AVM::LDSP32 || Opcode == AVM::STSP32;
+    if ((IsPair ? parseProgramPair(Reg) : parseStackReg(Reg)) ||
         (!IsStore && (Parser.parseComma() || parseSPMemory(Offset))))
       return true;
 
@@ -1591,6 +1592,12 @@ public:
     if (Lower == "stsp16")
       return parseSPMemoryInstruction(AVM::STSP16, true, Name, NameLoc,
                                       Operands, AVM::STSP16_COMPACT);
+    if (Lower == "ldsp32")
+      return parseSPMemoryInstruction(AVM::LDSP32, false, Name, NameLoc,
+                                      Operands);
+    if (Lower == "stsp32")
+      return parseSPMemoryInstruction(AVM::STSP32, true, Name, NameLoc,
+                                      Operands);
     if (Lower == "nop")
       return parseNop(Name, NameLoc, Operands);
     if (Lower == "clr")

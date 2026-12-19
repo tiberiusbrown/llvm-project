@@ -348,14 +348,14 @@ class AVMStackRegU8Inst<string Asm>
     : AVMInst<Asm, 3, (ins AVMImm8:$imm)> {
   let OutOperandList = (outs AVMStackReg:$reg);
 }
-class AVMStackLoadInst<string Asm>
+class AVMStackLoadInst<string Asm, RegisterOperand Reg = AVMStackReg>
     : AVMInst<Asm, 3, (ins AVMImm8:$offset)> {
-  let OutOperandList = (outs AVMStackReg:$reg);
+  let OutOperandList = (outs Reg:$reg);
   let mayLoad = 1;
   let Uses = [SP];
 }
-class AVMStackStoreInst<string Asm>
-    : AVMInst<Asm, 3, (ins AVMImm8:$offset, AVMStackReg:$reg)> {
+class AVMStackStoreInst<string Asm, RegisterOperand Reg = AVMStackReg>
+    : AVMInst<Asm, 3, (ins AVMImm8:$offset, Reg:$reg)> {
   let mayStore = 1;
   let Uses = [SP];
 }
@@ -1503,6 +1503,8 @@ def STSP8 : AVMStackStoreInst<"stsp8 [sp+$offset], $reg">;
 def STSP8_COMPACT : AVMCompactStackStoreInst<"stsp8 [sp+$offset], $reg">;
 def LDSP16 : AVMStackLoadInst<"ldsp16 $reg, [sp+$offset]">;
 def STSP16 : AVMStackStoreInst<"stsp16 [sp+$offset], $reg">;
+def LDSP32 : AVMStackLoadInst<"ldsp32 $reg, [sp+$offset]", AVMColdPair>;
+def STSP32 : AVMStackStoreInst<"stsp32 [sp+$offset], $reg", AVMColdPair>;
 def LDSP16_COMPACT : AVMCompactStackLoadInst<"ldsp16 $dst, [sp+$offset]">;
 def STSP16_COMPACT : AVMCompactStackStoreInst<"stsp16 [sp+$offset], $reg">;
 let Size = 1 in {

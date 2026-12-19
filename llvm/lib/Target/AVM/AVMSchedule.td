@@ -51,6 +51,7 @@ let SchedModel = AVMInterpreterModel in {
   def AVMW62 : AVMWrite<62>;
   def AVMW64 : AVMWrite<64>;
   def AVMW66 : AVMWrite<66>;
+  def AVMW67 : AVMWrite<67>;
   def AVMW71 : AVMWrite<71>;
   def AVMW72 : AVMWrite<72>;
   def AVMW73 : AVMWrite<73>;
@@ -144,7 +145,8 @@ let SchedModel = AVMInterpreterModel in {
   def : InstRW<[AVMW60], (instrs LDSP8U_COMPACT, LEASP, STSP8)>;
   def : InstRW<[AVMW62], (instrs LDSP8U)>;
   def : InstRW<[AVMW64], (instrs LDSP8S)>;
-  def : InstRW<[AVMW66], (instrs ASR32_1, ENTER)>;
+  def : InstRW<[AVMW66], (instrs ASR32_1, ENTER, LDSP32)>;
+  def : InstRW<[AVMW67], (instrs STSP32)>;
   def : InstRW<[AVMW71], (instrs COLDLDI16)>;
   def : InstRW<[AVMW72], (instrs STM8, STM16, LDM8U)>;
   def : InstRW<[AVMW73], (instrs GPST8_POST, LDM16)>;

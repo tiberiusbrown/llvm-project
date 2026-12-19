@@ -6,6 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "AVMCostModel.h"
 #include "AVMInstrInfo.h"
 #include "AVMLatePeephole.h"
 #include "AVMRegisterFacts.h"
@@ -15,12 +16,17 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/CodeGen/LivePhysRegs.h"
+#include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
+#include "llvm/CodeGen/MachineMemOperand.h"
+#include "llvm/CodeGen/PseudoSourceValue.h"
+#include "llvm/Support/Casting.h"
 #include "llvm/Support/MathExtras.h"
 #include <array>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <utility>
 
 using namespace llvm;
@@ -605,11 +611,137 @@ void BlockValueCleanup::repairLivenessFlags() {
     }
 }
 
+struct PrivateStackWord {
+  const MachineOperand &Value;
+  const MachineMemOperand &Mem;
+  int64_t StackOffset;
+  int64_t FrameOffset;
+  bool IsLoad;
+};
+
+static std::optional<PrivateStackWord>
+getPrivateStackWord(const MachineInstr &MI, const MachineFrameInfo &Frame) {
+  const bool IsLoad = AVM::isWordStackLoad(MI);
+  if ((!IsLoad && !AVM::isWordStackStore(MI)) || MI.isBundled() ||
+      !MI.hasOneMemOperand() || MI.peekDebugInstrNum() ||
+      MI.getPreInstrSymbol() || MI.getPostInstrSymbol() || MI.getPCSections() ||
+      MI.getHeapAllocMarker() || MI.getMMRAMetadata() ||
+      MI.getAsmPrinterFlags() || MI.getFlag(MachineInstr::NoMerge) ||
+      MI.getFlag(MachineInstr::FrameSetup) ||
+      MI.getFlag(MachineInstr::FrameDestroy) || MI.getNumOperands() != 3)
+    return std::nullopt;
+
+  const MachineOperand &Value = MI.getOperand(IsLoad ? 0 : 1);
+  const MachineOperand &Offset = MI.getOperand(IsLoad ? 1 : 0);
+  const MachineOperand &SP = MI.getOperand(2);
+  if (!Value.isReg() || !AVM::GPR16RegClass.contains(Value.getReg()) ||
+      Value.getSubReg() || Value.isUndef() || Value.isImplicit() ||
+      Value.isDef() != IsLoad || !Offset.isImm() ||
+      !isUInt<8>(Offset.getImm()) || !SP.isReg() || SP.getReg() != AVM::SP ||
+      SP.isDef() || !SP.isImplicit() || SP.isUndef())
+    return std::nullopt;
+
+  const MachineMemOperand &Mem = **MI.memoperands_begin();
+  const auto *Stack =
+      dyn_cast_or_null<FixedStackPseudoSourceValue>(Mem.getPseudoValue());
+  const LocationSize Size = Mem.getSize();
+  if (!Stack || Mem.isVolatile() || Mem.isAtomic() || Mem.isLoad() != IsLoad ||
+      Mem.isStore() == IsLoad ||
+      (Size != LocationSize::precise(2) && Size != LocationSize::precise(4)))
+    return std::nullopt;
+  const int FI = Stack->getFrameIndex();
+  if (FI < Frame.getObjectIndexBegin() || FI >= Frame.getObjectIndexEnd() ||
+      !Frame.isSpillSlotObjectIndex(FI) || Frame.isDeadObjectIndex(FI) ||
+      Stack->isAliased(&Frame))
+    return std::nullopt;
+
+  const int64_t SizeBytes = Size.getValue().getFixedValue();
+  const int64_t ObjectSize = Frame.getObjectSize(FI);
+  int64_t FrameOffset;
+  if (ObjectSize < SizeBytes || Mem.getOffset() < 0 ||
+      Mem.getOffset() > ObjectSize - SizeBytes ||
+      AddOverflow(Frame.getObjectOffset(FI), Mem.getOffset(), FrameOffset))
+    return std::nullopt;
+  return PrivateStackWord{Value, Mem, Offset.getImm(), FrameOffset, IsLoad};
+}
+
+static bool foldPrivateStackPairs(MachineBasicBlock &MBB,
+                                  const AVMInstrInfo &TII) {
+  const MachineFrameInfo &Frame = MBB.getParent()->getFrameInfo();
+  const AVMRegisterInfo &TRI = TII.getRegisterInfo();
+  bool Changed = false;
+  for (auto It = MBB.begin(); It != MBB.end();) {
+    MachineInstr &Low = *It++;
+    const auto LowWord = getPrivateStackWord(Low, Frame);
+    if (!LowWord || It == MBB.end())
+      continue;
+    MachineInstr &High = *It;
+    const auto HighWord = getPrivateStackWord(High, Frame);
+    if (!HighWord || LowWord->IsLoad != HighWord->IsLoad ||
+        HighWord->StackOffset != LowWord->StackOffset + 2 ||
+        Low.getFlags() != High.getFlags())
+      continue;
+
+    Register Pair = TRI.getMatchingSuperReg(LowWord->Value.getReg(),
+                                            AVM::sub_lo16, &AVM::GPR32RegClass);
+    if (!Pair || HighWord->Value.getReg() != TRI.getSubReg(Pair, AVM::sub_hi16))
+      continue;
+
+    // Frame-index elimination can attach the full four-byte reference to
+    // both word instructions. Otherwise the references must name each of
+    // the two adjacent words within their respective private spill objects.
+    if (LowWord->Mem.getSize() == LocationSize::precise(4)) {
+      if (LowWord->Mem != HighWord->Mem)
+        continue;
+    } else {
+      int64_t HighFrameOffset;
+      if (HighWord->Mem.getSize() != LocationSize::precise(2) ||
+          AddOverflow(LowWord->FrameOffset, int64_t(2), HighFrameOffset) ||
+          HighWord->FrameOffset != HighFrameOffset)
+        continue;
+    }
+
+    const bool IsLoad = LowWord->IsLoad;
+    const unsigned Opcode = IsLoad ? AVM::LDSP32 : AVM::STSP32;
+    const unsigned Bytes =
+        TII.getInstSizeInBytes(Low) + TII.getInstSizeInBytes(High);
+    const unsigned Cycles =
+        TII.getInstrLatency(nullptr, Low) + TII.getInstrLatency(nullptr, High);
+    const unsigned PairBytes = TII.get(Opcode).getSize();
+    const unsigned PairCycles = AVM::getFixedCycles(
+        IsLoad ? AVM::AVMCostKind::LdSp32 : AVM::AVMCostKind::StSp32);
+    if (PairBytes > Bytes || PairCycles > Cycles ||
+        (PairBytes == Bytes && PairCycles == Cycles))
+      continue;
+
+    DebugLoc DL =
+        DebugLoc::getMergedLocation(Low.getDebugLoc(), High.getDebugLoc());
+    MachineInstrBuilder MIB = BuildMI(MBB, Low, DL, TII.get(Opcode));
+    if (IsLoad) {
+      const bool PairDead = LowWord->Value.isDead() && HighWord->Value.isDead();
+      MIB.addReg(Pair, RegState::Define | getDeadRegState(PairDead));
+    }
+    MIB.addImm(LowWord->StackOffset);
+    if (!IsLoad) {
+      const bool PairKilled = LowWord->Value.isKill() && HighWord->Value.isKill();
+      MIB.addReg(Pair, getKillRegState(PairKilled));
+    }
+    MIB.setMIFlags(Low.getFlags()).cloneMergedMemRefs({&Low, &High});
+
+    ++It;
+    Low.eraseFromParent();
+    High.eraseFromParent();
+    Changed = true;
+  }
+  return Changed;
+}
+
 bool BlockValueCleanup::run(const AVMRegisterRange &Ranges) {
   rewriteBlock(Ranges);
   DenseSet<unsigned> RemovedCopies = removeDeadCopies();
   restoreUnprofitableOperands(RemovedCopies);
   repairLivenessFlags();
+  Changed |= foldPrivateStackPairs(MBB, TII);
   return Changed;
 }
 

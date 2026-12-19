@@ -376,6 +376,19 @@ public:
         Size = 3;
         return Success;
       }
+      if (Secondary >= 0x78 && Secondary <= 0x7f) {
+        if (Bytes.size() < 3)
+          return Fail;
+        const bool IsStore = Secondary >= 0x7c;
+        MI.setOpcode(IsStore ? AVM::STSP32 : AVM::LDSP32);
+        const MCOperand Pair =
+            MCOperand::createReg(programPairRegister(Secondary & 3));
+        const MCOperand Offset = MCOperand::createImm(Bytes[2]);
+        MI.addOperand(IsStore ? Offset : Pair);
+        MI.addOperand(IsStore ? Pair : Offset);
+        Size = 3;
+        return Success;
+      }
       const bool Paged = Secondary >= 0x80;
       if (Paged || Encoding::isAbsoluteData(Secondary)) {
         const unsigned Length =
