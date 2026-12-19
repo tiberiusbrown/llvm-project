@@ -266,7 +266,7 @@ Modify:
 
 ```text
 clang/include/clang/Basic/BuiltinsAVM.def
-clang/lib/CodeGen/CGBuiltin.cpp
+clang/lib/CodeGen/TargetBuiltins/AVM.cpp
 ```
 
 Also add or update the public declaration in the appropriate AVM sysroot
@@ -296,40 +296,18 @@ effects must not be declared const-like.
 
 ### 3.2 Map the builtin to the intrinsic
 
-In `clang/lib/CodeGen/CGBuiltin.cpp`, find the:
-
-```cpp
-case llvm::Triple::avm:
-```
-
-target-builtin handling.
-
-Add the builtin to the group that emits AVM intrinsics:
+Add a case in `CodeGenFunction::EmitAVMBuiltinExpr` in
+`clang/lib/CodeGen/TargetBuiltins/AVM.cpp`. The common AVM call path
+evaluates the two scalar arguments and emits the call.
 
 ```cpp
 case AVM::BI__avm_example_mix:
+  return emitAVMIntrinsic(*this, E, Intrinsic::avm_example_mix);
 ```
-
-Then add its intrinsic mapping in the nested `switch (BuiltinID)`:
-
-```cpp
-case AVM::BI__avm_example_mix:
-  ID = Intrinsic::avm_example_mix;
-  break;
-```
-
-The generic argument-emission code can then emit:
-
-```cpp
-CGF->Builder.CreateCall(CGF->CGM.getIntrinsic(ID), Args)
-```
-
-No custom argument code is necessary for two ordinary scalar arguments.
 
 ### When custom Clang lowering is needed
 
-Custom code in `CGBuiltin.cpp` is needed when the source-level operation does
-more than pass its explicit arguments directly to one intrinsic, for example:
+Keep special cases in `TargetBuiltins/AVM.cpp`. These include
 
 - converting a builtin into a generic LLVM memory intrinsic;
 - adding a hidden framebuffer pointer;
@@ -801,55 +779,18 @@ Its type should describe only the arguments visible to the programmer.
 
 #### Clang builtin lowering
 
-In `clang/lib/CodeGen/CGBuiltin.cpp`, add the builtin-to-intrinsic mapping as
-usual, then append the hidden framebuffer pointer before creating the
-intrinsic call.
-
-Follow the existing sprite-service logic:
+In `clang/lib/CodeGen/TargetBuiltins/AVM.cpp`, specify `Framebuffer` in the
+list of hidden arguments. The order of this list must agree with the
+intrinsic signature after the four explicit operands.
 
 ```cpp
-constexpr llvm::StringLiteral FramebufferName("__avm_framebuffer");
-llvm::Module &M = CGF->CGM.getModule();
-llvm::ArrayType *FramebufferTy =
-    llvm::ArrayType::get(CGF->Int8Ty, 1024);
-
-GlobalVariable *Framebuffer =
-    M.getGlobalVariable(FramebufferName, /*AllowInternal=*/true);
-
-if (!Framebuffer)
-  Framebuffer = new GlobalVariable(
-      M, FramebufferTy,
-      /*isConstant=*/false,
-      GlobalValue::ExternalLinkage,
-      /*Initializer=*/nullptr,
-      FramebufferName,
-      /*InsertBefore=*/nullptr,
-      GlobalVariable::NotThreadLocal,
-      /*AddressSpace=*/0);
-
-Framebuffer->setAlignment(Align(1));
-
-if (!StringRef(M.getModuleInlineAsm())
-         .contains(".globl __avm_framebuffer"))
-  M.appendModuleInlineAsm(".globl __avm_framebuffer");
-
-Args.push_back(
-    CGF->Builder.CreateConstInBoundsGEP2_32(
-        FramebufferTy, Framebuffer, 0, 0));
+case AVM::BI__avm_draw_example:
+  return emitAVMIntrinsic(*this, E, Intrinsic::avm_draw_example, {Framebuffer});
 ```
 
-Then emit the intrinsic call with the augmented `Args` list.
-
-This does four things:
-
-1. Declares the framebuffer as an external 1024-byte data-space object.
-2. Gives it byte alignment.
-3. Ensures the symbol is externally visible to the AVM link/runtime setup.
-4. Passes an `i8*`-like pointer to element zero as the hidden final argument.
-
-If several framebuffer builtins share this code, add the new builtin to the
-existing sprite/framebuffer case group rather than duplicating the global
-creation logic.
+`getAVMCompilerOnlyAnchor` declares `__avm_framebuffer` as a byte-aligned
+external 1,024-byte array in data space, emits its `.globl` directive once,
+and returns the address of element zero.
 
 #### Semantic pseudo
 
@@ -1068,7 +1009,7 @@ test. Add focused tests that isolate each mapping.
 Modify an existing AVM builtin CodeGen test, or add:
 
 ```text
-clang/test/CodeGen/AVM/system-service-builtins.c
+clang/test/CodeGen/avm-system-service-builtins.c
 ```
 
 Example:
@@ -1082,13 +1023,13 @@ unsigned int test_example_mix(unsigned int a, unsigned int b) {
 }
 
 // CHECK-LABEL: define{{.*}} i16 @test_example_mix
-// CHECK: call i16 @llvm.avm.example.mix(i16 {{.*}}, i16 {{.*}})
+// CHECK: call addrspace(1) i16 @llvm.avm.example.mix(i16 {{.*}}, i16 {{.*}})
 ```
 
 Also check the intrinsic declaration/attributes when that is important:
 
 ```text
-CHECK: declare i16 @llvm.avm.example.mix(i16, i16)
+CHECK: declare i16 @llvm.avm.example.mix(i16, i16) addrspace(1)
 ```
 
 For memory services, test the emitted pointer address spaces and attributes.
@@ -1232,23 +1173,15 @@ fallback cost.
 
 ## Step 7: build and run focused validation
 
-From the LLVM build directory, rebuild the affected tools:
+From the AVM project root, build the affected tools and run the compiler
+checks. Then run the complete validation and benchmark suites.
 
 ```bash
-ninja clang llc llvm-mc llvm-objdump FileCheck
+cmake --build build --config RelWithDebInfo --parallel --target avm_llvm_tests_run_build
+ctest --test-dir build -C RelWithDebInfo -R '^avm_(clang|llvm|lld)_tests_run$' --output-on-failure
+cmake --build build --config RelWithDebInfo --parallel --target avm_validation_full
+cmake --build build --config RelWithDebInfo --parallel --target avm_bench_run
 ```
-
-Run focused tests first:
-
-```bash
-python ../llvm/utils/lit/lit.py -sv \
-  ../clang/test/CodeGen/AVM \
-  ../llvm/test/CodeGen/AVM \
-  ../llvm/test/MC/AVM
-```
-
-Then rebuild the AVM project against the updated compiler and run its complete
-runtime and benchmark suites.
 
 Inspect generated MIR or assembly when debugging:
 
@@ -1290,7 +1223,7 @@ llvm/lib/Target/AVM/AVMSystemCalls.inc
 llvm/lib/Target/AVM/AVMCycleCosts.def
 llvm/include/llvm/IR/IntrinsicsAVM.td
 clang/include/clang/Basic/BuiltinsAVM.def
-clang/lib/CodeGen/CGBuiltin.cpp
+clang/lib/CodeGen/TargetBuiltins/AVM.cpp
 llvm/lib/Target/AVM/AVMInstrInfo.td
 llvm/lib/Target/AVM/AVMSystemServiceInfo.cpp
 relevant Clang, CodeGen, MIR, MC, and runtime test files
