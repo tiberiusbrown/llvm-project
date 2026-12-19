@@ -30,6 +30,7 @@ extern "C" LLVM_ABI LLVM_EXTERNAL_VISIBILITY void LLVMInitializeAVMTarget() {
   initializeAVMBranchPolarityPass(PR);
   initializeAVMCanonicalizeBooleansPass(PR);
   initializeAVMBytePHIsPass(PR);
+  initializeAVMIntegerCombinePass(PR);
   initializeAVMLoopStrengthReducePass(PR);
   initializeAVMUnitStrideLoopsPass(PR);
   initializeAVMExitValuesPass(PR);
@@ -200,6 +201,10 @@ public:
 
   void addCodeGenPrepare() override {
     TargetPassConfig::addCodeGenPrepare();
+    // Match integer operations across blocks before SelectionDAG splits
+    // their producers and consumers into separate DAGs.
+    if (getOptLevel() != CodeGenOptLevel::None)
+      addPass(createAVMIntegerCombinePass());
     // After CodeGenPrepare, express PHI webs of zero-extended bytes as native
     // i16 values before SelectionDAG legalization.
     if (getOptLevel() != CodeGenOptLevel::None)

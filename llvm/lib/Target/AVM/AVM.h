@@ -23,6 +23,7 @@ FunctionPass *createAVMTailDuplicationPass(
 FunctionPass *createAVMBranchPolarityPass();
 FunctionPass *createAVMCanonicalizeBooleansPass();
 FunctionPass *createAVMBytePHIsPass();
+FunctionPass *createAVMIntegerCombinePass();
 FunctionPass *createAVMLoopStrengthReducePass();
 FunctionPass *createAVMUnitStrideLoopsPass();
 FunctionPass *createAVMExitValuesPass();
@@ -48,6 +49,7 @@ void registerAVMTailDuplicationOptions();
 void initializeAVMBranchPolarityPass(PassRegistry &);
 void initializeAVMCanonicalizeBooleansPass(PassRegistry &);
 void initializeAVMBytePHIsPass(PassRegistry &);
+void initializeAVMIntegerCombinePass(PassRegistry &);
 void initializeAVMLoopStrengthReducePass(PassRegistry &);
 void initializeAVMUnitStrideLoopsPass(PassRegistry &);
 void initializeAVMExitValuesPass(PassRegistry &);

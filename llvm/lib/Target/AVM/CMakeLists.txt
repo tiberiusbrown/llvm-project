@@ -41,6 +41,7 @@ add_llvm_target(AVMCodeGen
   AVMISelServices.cpp
   AVMInlineAsmStack.cpp
   AVMInstrInfo.cpp
+  AVMIntegerCombine.cpp
   AVMLateCompare.cpp
   AVMLatePeephole.cpp
   AVMLateSelect.cpp
