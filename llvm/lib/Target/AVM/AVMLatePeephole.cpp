@@ -5,17 +5,15 @@
 #include "AVMInstrInfo.h"
 #include "AVMRegisterRange.h"
 #include "AVMSubtarget.h"
+#include "AVMTargetObjectFile.h"
 #include "MCTargetDesc/AVMConditionOpcodes.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
-#include "llvm/Analysis/ValueTracking.h"
 #include "llvm/CodeGen/LivePhysRegs.h"
 #include "llvm/CodeGen/LiveRegUnits.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
-#include "llvm/IR/GlobalVariable.h"
-#include "llvm/IR/Instructions.h"
 #include "llvm/InitializePasses.h"
 #include "llvm/Support/MathExtras.h"
 #include <initializer_list>
@@ -410,17 +408,7 @@ static bool isSRAMLoad(const MachineInstr &MI) {
   if (!MI.hasOneMemOperand() || MI.hasOrderedMemoryRef())
     return false;
   const MachineMemOperand *MMO = *MI.memoperands_begin();
-  if (MMO->getAddrSpace() != 0 || !MMO->getValue())
-    return false;
-  SmallVector<const Value *, 2> Objects;
-  getUnderlyingObjects(MMO->getValue(), Objects);
-  return !Objects.empty() && llvm::all_of(Objects, [](const Value *V) {
-    if (isa<AllocaInst>(V))
-      return true;
-    const auto *GV = dyn_cast<GlobalVariable>(V);
-    return GV && GV->hasLocalLinkage() && !GV->isConstant() &&
-           !GV->hasSection() && GV->getAddressSpace() == 0;
-  });
+  return MMO->getValue() && AVMTargetObjectFile::isKnownSRAM(MMO->getValue());
 }
 
 // A sliding byte window reads B through B+N-1, then advances B by one.

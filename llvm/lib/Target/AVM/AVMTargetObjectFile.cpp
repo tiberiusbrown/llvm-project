@@ -1,11 +1,13 @@
 //===- AVMTargetObjectFile.cpp - AVM ELF section lowering -----------------===//
 
 #include "AVMTargetObjectFile.h"
+#include "llvm/Analysis/ValueTracking.h"
 #include "llvm/BinaryFormat/AVM.h"
 #include "llvm/BinaryFormat/Dwarf.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/GlobalVariable.h"
+#include "llvm/IR/Instructions.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/MC/MCContext.h"
 #include "llvm/MC/MCSectionELF.h"
@@ -81,6 +83,22 @@ bool AVMTargetObjectFile::isAutoFlashGlobal(const GlobalObject *GO) {
          !GV->isExternallyInitialized() && !GV->hasSection() &&
          !GV->hasImplicitSection() && !GV->isDeclarationForLinker() &&
          !GV->hasAppendingLinkage() && !GV->hasMetadata(LLVMContext::MD_type);
+}
+
+bool AVMTargetObjectFile::isKnownSRAM(const Value *Pointer) {
+  if (!Pointer->getType()->isPointerTy() ||
+      Pointer->getType()->getPointerAddressSpace() != 0)
+    return false;
+  SmallVector<const Value *, 2> Objects;
+  getUnderlyingObjects(Pointer, Objects);
+  return !Objects.empty() && llvm::all_of(Objects, [](const Value *V) {
+    if (isa<AllocaInst>(V))
+      return true;
+    const auto *GV = dyn_cast<GlobalVariable>(V);
+    return GV && GV->hasLocalLinkage() && !GV->isConstant() &&
+           !GV->hasSection() && !GV->hasImplicitSection() &&
+           GV->getAddressSpace() == 0;
+  });
 }
 
 // The base lowering names a read-only global .rodata with an optional symbol or

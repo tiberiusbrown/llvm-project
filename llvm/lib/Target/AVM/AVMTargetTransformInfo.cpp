@@ -12,6 +12,7 @@
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/IntrinsicsAVM.h"
+#include "llvm/Transforms/Utils/LoopUtils.h"
 
 #include <optional>
 
@@ -133,6 +134,52 @@ AVMTTIImpl::getPreferredAddressingMode(const Loop *L,
                                                         : TTI::AMK_None;
 }
 
+// A taken short backedge costs 118 cycles. Amortize it over four iterations
+// only when the body is small and loop-carried values occupy at most half
+// the word registers. Pair arithmetic and extra streams readily force spills.
+static bool canPartiallyUnroll(const Loop *L, ScalarEvolution &SE) {
+  if (!L->isInnermost() || L->getNumBlocks() != 1 ||
+      L->getHeader()->getParent()->hasOptSize() ||
+      hasUnrollTransformation(L) == TM_ForcedByUser)
+    return false;
+  unsigned TripCount = SE.getSmallConstantTripCount(L);
+  if (TripCount < 16 || TripCount % 4)
+    return false;
+
+  auto IsWord = [](Type *Ty) {
+    return Ty->isPointerTy()
+               ? Ty->getPointerAddressSpace() == 0
+               : Ty->isIntegerTy() && Ty->getIntegerBitWidth() <= 16;
+  };
+  unsigned Instructions = 0, Carried = 0, Accesses = 0;
+  bool HasLoad = false;
+  for (const Instruction &I : *L->getHeader()) {
+    if (isa<DbgInfoIntrinsic>(I))
+      continue;
+    if (++Instructions > 16 || (isa<PHINode>(I) && ++Carried > 4))
+      return false;
+    if ((!I.getType()->isVoidTy() && !IsWord(I.getType())) ||
+        llvm::any_of(I.operand_values(), [&](const Value *Op) {
+          return !isa<BasicBlock>(Op) && !IsWord(Op->getType());
+        }))
+      return false;
+
+    const Value *Pointer = nullptr;
+    if (const auto *Load = dyn_cast<LoadInst>(&I)) {
+      HasLoad = true;
+      Pointer = Load->getPointerOperand();
+    } else if (const auto *Store = dyn_cast<StoreInst>(&I)) {
+      Pointer = Store->getPointerOperand();
+    } else if (I.mayReadOrWriteMemory() || isa<CallBase>(I)) {
+      return false;
+    }
+    if (Pointer && (++Accesses > 2 || I.isAtomic() ||
+                    !AVMTargetObjectFile::isKnownSRAM(Pointer)))
+      return false;
+  }
+  return HasLoad;
+}
+
 void AVMTTIImpl::getUnrollingPreferences(Loop *L, ScalarEvolution &SE,
                                          TTI::UnrollingPreferences &UP,
                                          OptimizationRemarkEmitter *ORE) const {
@@ -205,5 +252,11 @@ void AVMTTIImpl::getUnrollingPreferences(Loop *L, ScalarEvolution &SE,
       UP.Runtime = false;
       return;
     }
+  }
+
+  if (canPartiallyUnroll(L, SE)) {
+    UP.Partial = true;
+    UP.MaxCount = 4;
+    UP.AllowRemainder = false;
   }
 }

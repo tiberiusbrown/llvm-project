@@ -6,6 +6,8 @@
 #include "llvm/CodeGen/TargetLoweringObjectFileImpl.h"
 
 namespace llvm {
+class Value;
+
 class AVMTargetObjectFile final : public TargetLoweringObjectFileELF {
 public:
   unsigned getTextSectionAlignment() const override { return 1; }
@@ -58,6 +60,9 @@ public:
   // section. The cost model uses the same predicate, so a load's cost matches
   // where the object is placed.
   static bool isAutoFlashGlobal(const GlobalObject *GO);
+
+  /// Whether all possible underlying objects have ordinary SRAM storage.
+  static bool isKnownSRAM(const Value *Pointer);
 
 private:
   enum class AVMSectionClass { Data, ProgramData, ProgramText, Flash };
