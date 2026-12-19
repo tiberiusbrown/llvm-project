@@ -7,6 +7,7 @@
 
 #include "AVM.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Analysis/LoopInfo.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/IntrinsicInst.h"
@@ -14,6 +15,7 @@
 #include "llvm/InitializePasses.h"
 #include "llvm/Pass.h"
 #include "llvm/Support/MathExtras.h"
+#include "llvm/Transforms/Utils/BasicBlockUtils.h"
 
 using namespace llvm;
 using namespace llvm::PatternMatch;
@@ -115,13 +117,120 @@ static bool foldDivRemSum(BinaryOperator &Quotient) {
   return true;
 }
 
+// Inlined table readers can leave a switch on a loop-invariant index whose
+// only effect is to choose a row of a flash object. Recover the row stride
+// from the actual offsets, including the default, and select its base once.
+// Do not speculate the load: some iterations can skip the table altogether.
+static bool hoistFlashRow(SwitchInst &Switch, Loop &L,
+                          SmallVectorImpl<BasicBlock *> &Dead) {
+  unsigned N = Switch.getNumCases();
+  BasicBlock *Preheader = L.getLoopPreheader();
+  if (!Preheader || N < 3 || N > 255)
+    return false;
+  Value *Key = Switch.getCondition();
+  if (auto *Ext = dyn_cast<ZExtInst>(Key))
+    Key = Ext->getOperand(0);
+  if (!L.isLoopInvariant(Key) || Key->getType()->getIntegerBitWidth() > 16)
+    return false;
+
+  // Recognize only a direct edge to the merge or an empty branch to it.
+  BasicBlock *From = Switch.getParent();
+  BasicBlock *Merge = nullptr;
+  SmallVector<BasicBlock *, 8> Arms;
+  SmallVector<BasicBlock *, 8> Incoming(N + 1);
+  auto Collect = [&](BasicBlock *Dest, unsigned Index) {
+    BasicBlock *Pred = From;
+    if (Dest->size() == 1 && isa<UncondBrInst>(Dest->front())) {
+      if (Dest->hasAddressTaken() || Dest->getSinglePredecessor() != From ||
+          Dest->isEHPad())
+        return false;
+      Pred = Dest;
+      Arms.push_back(Dest);
+      Dest = Dest->getSingleSuccessor();
+    }
+    if (!Merge)
+      Merge = Dest;
+    Incoming[Index] = Pred;
+    return Dest && Dest == Merge;
+  };
+  if (!Collect(Switch.getDefaultDest(), N))
+    return false;
+  for (auto C : Switch.cases()) {
+    uint64_t Index = C.getCaseValue()->getValue().getLimitedValue();
+    if (Index >= N || !Collect(C.getCaseSuccessor(), Index))
+      return false;
+  }
+  if (!L.contains(Merge) || Merge == From || Merge == L.getHeader() ||
+      !hasSingleElement(Merge->phis()))
+    return false;
+  PHINode &Row = *Merge->phis().begin();
+  if (!Row.getType()->isPointerTy() ||
+      Row.getType()->getPointerAddressSpace() != 1 ||
+      Row.getNumIncomingValues() != N + 1)
+    return false;
+
+  const DataLayout &DL = From->getDataLayout();
+  if (DL.getIndexTypeSizeInBits(Row.getType()) != 24)
+    return false;
+  Value *First = Row.getIncomingValueForBlock(Incoming[0]);
+  auto RowAddress = [&](Value *Ptr, int64_t &Offset) -> GlobalVariable * {
+    Offset = 0;
+    if (auto *GEP = dyn_cast<GEPOperator>(Ptr)) {
+      APInt Bytes(DL.getIndexTypeSizeInBits(Ptr->getType()), 0);
+      if (!isa<Constant>(Ptr) || !GEP->accumulateConstantOffset(DL, Bytes))
+        return nullptr;
+      Offset = Bytes.getSExtValue();
+      Ptr = GEP->getPointerOperand();
+    }
+    return dyn_cast<GlobalVariable>(Ptr);
+  };
+  int64_t Start;
+  GlobalVariable *Table = RowAddress(First, Start);
+  if (!Table)
+    return false;
+  int64_t Stride = 0;
+  for (unsigned I = 1; I <= N; ++I) {
+    Value *Ptr = Row.getIncomingValueForBlock(Incoming[I]);
+    int64_t Offset;
+    if (RowAddress(Ptr, Offset) != Table)
+      return false;
+    if (I == 1) {
+      Stride = Offset - Start;
+      if (Stride <= 0 || Stride > UINT16_MAX / N)
+        return false;
+    }
+    if (Offset - Start != Stride * I)
+      return false;
+  }
+
+  IRBuilder<> B(Preheader->getTerminator());
+  Value *Index = B.CreateZExtOrTrunc(Key, B.getInt16Ty());
+  Value *Limit = B.getInt16(N);
+  Index = B.CreateSelect(B.CreateICmpULT(Index, Limit), Index, Limit);
+  Value *Offset = B.CreateMul(Index, B.getInt16(Stride));
+  // The first arm may have stricter GEP flags than the selected arm.
+  // Rebuild its constant offset without making those promises unconditionally.
+  Type *IndexTy = DL.getIndexType(Row.getType());
+  First =
+      B.CreateGEP(B.getInt8Ty(), Table, ConstantInt::getSigned(IndexTy, Start));
+  Value *Base = B.CreateGEP(B.getInt8Ty(), First, B.CreateZExt(Offset, IndexTy),
+                            "avm.flash.row");
+  Row.replaceAllUsesWith(Base);
+  Row.eraseFromParent();
+  UncondBrInst::Create(Merge, Switch.getIterator())
+      ->setDebugLoc(Switch.getDebugLoc());
+  Switch.eraseFromParent();
+  append_range(Dead, Arms);
+  return true;
+}
+
 class AVMIntegerCombine final : public FunctionPass {
 public:
   static char ID;
   AVMIntegerCombine() : FunctionPass(ID) {}
 
   void getAnalysisUsage(AnalysisUsage &AU) const override {
-    AU.setPreservesCFG();
+    AU.addRequired<LoopInfoWrapperPass>();
   }
 
   bool runOnFunction(Function &F) override {
@@ -140,14 +249,24 @@ public:
       Changed |= narrowShiftedClamp(*T);
     for (BinaryOperator *Q : Quotients)
       Changed |= foldDivRemSum(*Q);
+    LoopInfo &LI = getAnalysis<LoopInfoWrapperPass>().getLoopInfo();
+    SmallVector<BasicBlock *, 8> Dead;
+    for (BasicBlock &BB : F)
+      if (auto *SI = dyn_cast<SwitchInst>(BB.getTerminator()))
+        if (Loop *L = LI.getLoopFor(&BB))
+          Changed |= hoistFlashRow(*SI, *L, Dead);
+    DeleteDeadBlocks(Dead);
     return Changed;
   }
 };
 } // namespace
 
 char AVMIntegerCombine::ID = 0;
-INITIALIZE_PASS(AVMIntegerCombine, DEBUG_TYPE, "AVM integer combines", false,
-                false)
+INITIALIZE_PASS_BEGIN(AVMIntegerCombine, DEBUG_TYPE, "AVM integer combines",
+                      false, false)
+INITIALIZE_PASS_DEPENDENCY(LoopInfoWrapperPass)
+INITIALIZE_PASS_END(AVMIntegerCombine, DEBUG_TYPE, "AVM integer combines",
+                    false, false)
 FunctionPass *llvm::createAVMIntegerCombinePass() {
   return new AVMIntegerCombine();
 }
