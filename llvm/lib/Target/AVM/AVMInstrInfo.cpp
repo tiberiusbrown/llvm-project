@@ -1,4 +1,4 @@
-//===-- AVMInstrInfo.cpp - AVM instruction information -------------------===//
+//===- AVMInstrInfo.cpp - AVM instruction information ---------------------===//
 
 #include "AVMInstrInfo.h"
 #include "AVM.h"
@@ -25,8 +25,8 @@ AVMInstrInfo::AVMInstrInfo(const AVMSubtarget &STI)
       RI() {}
 
 bool AVMInstrInfo::isSafeToSink(MachineInstr &MI,
-                               MachineBasicBlock *SuccToSinkTo,
-                               MachineCycleInfo *CI) const {
+                                MachineBasicBlock *SuccToSinkTo,
+                                MachineCycleInfo *CI) const {
   if (!CI)
     return true;
   CycleRef Cycle = CI->getCycle(MI.getParent());
@@ -52,7 +52,7 @@ bool AVMInstrInfo::isSafeToSink(MachineInstr &MI,
 }
 
 Register AVMInstrInfo::isLoadFromStackSlot(const MachineInstr &MI,
-                                         int &FrameIndex) const {
+                                           int &FrameIndex) const {
   // Only full-word and full-pair transfers preserve the entire register.
   // Extending byte loads and 24-bit pointer loads are not spill reloads.
   if ((MI.getOpcode() == AVM::STACK_LOAD16_PSEUDO ||
@@ -66,12 +66,11 @@ Register AVMInstrInfo::isLoadFromStackSlot(const MachineInstr &MI,
 }
 
 Register AVMInstrInfo::isStoreToStackSlot(const MachineInstr &MI,
-                                        int &FrameIndex) const {
+                                          int &FrameIndex) const {
   if ((MI.getOpcode() == AVM::STACK_STORE16_PSEUDO ||
        MI.getOpcode() == AVM::STACK_STORE32_PSEUDO) &&
       MI.getOperand(0).isFI() && MI.getOperand(1).getImm() == 0 &&
-      !MI.getOperand(2).getSubReg() &&
-      !MI.hasOrderedMemoryRef()) {
+      !MI.getOperand(2).getSubReg() && !MI.hasOrderedMemoryRef()) {
     FrameIndex = MI.getOperand(0).getIndex();
     return MI.getOperand(2).getReg();
   }
@@ -79,20 +78,24 @@ Register AVMInstrInfo::isStoreToStackSlot(const MachineInstr &MI,
 }
 
 Register AVMInstrInfo::isLoadFromStackSlot(const MachineInstr &MI,
-                                         int &FrameIndex,
-                                         TypeSize &MemBytes) const {
+                                           int &FrameIndex,
+                                           TypeSize &MemBytes) const {
   Register Reg = isLoadFromStackSlot(MI, FrameIndex);
-  MemBytes = TypeSize::getFixed(!Reg ? 0 :
-      MI.getOpcode() == AVM::STACK_LOAD16_PSEUDO ? 2 : 4);
+  MemBytes =
+      TypeSize::getFixed(!Reg                                         ? 0
+                         : MI.getOpcode() == AVM::STACK_LOAD16_PSEUDO ? 2
+                                                                      : 4);
   return Reg;
 }
 
 Register AVMInstrInfo::isStoreToStackSlot(const MachineInstr &MI,
-                                        int &FrameIndex,
-                                        TypeSize &MemBytes) const {
+                                          int &FrameIndex,
+                                          TypeSize &MemBytes) const {
   Register Reg = isStoreToStackSlot(MI, FrameIndex);
-  MemBytes = TypeSize::getFixed(!Reg ? 0 :
-      MI.getOpcode() == AVM::STACK_STORE16_PSEUDO ? 2 : 4);
+  MemBytes =
+      TypeSize::getFixed(!Reg                                          ? 0
+                         : MI.getOpcode() == AVM::STACK_STORE16_PSEUDO ? 2
+                                                                       : 4);
   return Reg;
 }
 
@@ -135,7 +138,7 @@ bool AVMInstrInfo::shouldHoistCheapInst(const MachineInstr &MI) const {
 }
 
 bool AVMInstrInfo::shouldHoist(const MachineInstr &MI,
-                              const MachineLoop *L) const {
+                               const MachineLoop *L) const {
   if (MI.getOpcode() != AVM::FRAMEADDR_PSEUDO)
     return true;
   // A new base live across calls competes for just four preserved registers.
@@ -157,8 +160,8 @@ bool AVMInstrInfo::isProfitableToFoldRedundantCopy(
   Register PrevDstReg = PrevCopy.getOperand(0).getReg();
   Register DstReg = Copy.getOperand(0).getReg();
 
-  if (!SrcReg.isVirtual() || Src.getSubReg() ||
-      !PrevDstReg.isVirtual() || !DstReg.isVirtual())
+  if (!SrcReg.isVirtual() || Src.getSubReg() || !PrevDstReg.isVirtual() ||
+      !DstReg.isVirtual())
     return true;
 
   // Folding a later GPR16-to-UpperGPR16 copy into an earlier one can resurrect
@@ -168,8 +171,7 @@ bool AVMInstrInfo::isProfitableToFoldRedundantCopy(
   if (MRI.getRegClass(SrcReg) != &AVM::GPR16RegClass ||
       MRI.getRegClass(PrevDstReg) != &AVM::UpperGPR16RegClass ||
       MRI.getRegClass(DstReg) != &AVM::UpperGPR16RegClass ||
-      !MRI.hasOneNonDBGUse(PrevDstReg) ||
-      !MRI.hasOneNonDBGUse(DstReg) ||
+      !MRI.hasOneNonDBGUse(PrevDstReg) || !MRI.hasOneNonDBGUse(DstReg) ||
       PrevCopy.getParent() != Copy.getParent())
     return true;
 
@@ -214,9 +216,8 @@ void AVMInstrInfo::copyPhysReg(MachineBasicBlock &MBB,
         .addReg(SrcReg, getKillRegState(KillSrc));
     return;
   }
-  report_fatal_error(
-    Twine("unsupported AVM physical-register copy: ") +
-    RI.getName(SrcReg) + " -> " + RI.getName(DestReg));
+  report_fatal_error(Twine("unsupported AVM physical-register copy: ") +
+                     RI.getName(SrcReg) + " -> " + RI.getName(DestReg));
 }
 
 void AVMInstrInfo::storeRegToStackSlot(MachineBasicBlock &MBB,
@@ -282,8 +283,8 @@ void AVMInstrInfo::storeRegToStackSlot(MachineBasicBlock &MBB,
   }
   MachineMemOperand *MMO = MF.getMachineMemOperand(
       MachinePointerInfo::getFixedStack(MF, FrameIndex, Offset),
-      MachineMemOperand::MOStore,
-      SubReg ? 2 : MFI.getObjectSize(FrameIndex), Align(1));
+      MachineMemOperand::MOStore, SubReg ? 2 : MFI.getObjectSize(FrameIndex),
+      Align(1));
   unsigned Opcode;
   if (SubReg || AVM::GPR16RegClass.hasSubClassEq(RC))
     Opcode = AVM::STACK_STORE16_PSEUDO;
@@ -876,8 +877,8 @@ unsigned AVMInstrInfo::getInstrLatency(const InstrItineraryData *ItinData,
     Register SrcLo = MI.getOperand(1).getReg();
     Register SrcHi = MI.getOperand(2).getReg();
     if (Dest.isPhysical() && Lo == SrcHi && Hi == SrcLo)
-      return 3 * Fixed(IsUpper(Lo) ? AVMCostKind::XorUpper
-                                  : AVMCostKind::XorFull);
+      return 3 *
+             Fixed(IsUpper(Lo) ? AVMCostKind::XorUpper : AVMCostKind::XorFull);
     return MoveLatency(Lo, SrcLo) + MoveLatency(Hi, SrcHi);
   }
   case AVM::SEXT16_32_PSEUDO: {
@@ -928,8 +929,7 @@ unsigned AVMInstrInfo::getInstrLatency(const InstrItineraryData *ItinData,
              Fixed(AVMCostKind::Ld8UDisplaced);
     Register Hi = getRegisterInfo().getSubReg(Dest, AVM::sub_hi16);
     return Fixed(AVMCostKind::Ld16PostIncDense) +
-           Fixed(IsUpper(Hi) ? AVMCostKind::Ld8UUpper
-                             : AVMCostKind::Ld8UDense);
+           Fixed(IsUpper(Hi) ? AVMCostKind::Ld8UUpper : AVMCostKind::Ld8UDense);
   }
   case AVM::STORE24_PSEUDO:
     return Fixed(AVMCostKind::St16PostIncGeneral) +
@@ -952,21 +952,29 @@ unsigned AVMInstrInfo::getInstrLatency(const InstrItineraryData *ItinData,
     return Fixed(AVMCostKind::Ldp24PostInc);
   case AVM::PLOAD32_POST_PSEUDO:
     return Fixed(AVMCostKind::Ldp32PostInc);
-  case AVM::FSQRT: return Typical(AVMCostKind::FSqrt);
+  case AVM::FSQRT:
+    return Typical(AVMCostKind::FSqrt);
   case AVM::FTRUNC_PSEUDO:
-  case AVM::FTRUNC: return Typical(AVMCostKind::FTrunc);
+  case AVM::FTRUNC:
+    return Typical(AVMCostKind::FTrunc);
   case AVM::FFLOOR_PSEUDO:
-  case AVM::FFLOOR: return Typical(AVMCostKind::FFloor);
+  case AVM::FFLOOR:
+    return Typical(AVMCostKind::FFloor);
   case AVM::FCEIL_PSEUDO:
-  case AVM::FCEIL: return Typical(AVMCostKind::FCeil);
+  case AVM::FCEIL:
+    return Typical(AVMCostKind::FCeil);
   case AVM::FROUND_PSEUDO:
-  case AVM::FROUND: return Typical(AVMCostKind::FRound);
+  case AVM::FROUND:
+    return Typical(AVMCostKind::FRound);
   case AVM::FMOD_PSEUDO:
-  case AVM::FMOD: return Typical(AVMCostKind::FMod);
+  case AVM::FMOD:
+    return Typical(AVMCostKind::FMod);
   case AVM::FREMPIO2_PSEUDO:
-  case AVM::FREMPIO2: return Typical(AVMCostKind::FRemPio2);
+  case AVM::FREMPIO2:
+    return Typical(AVMCostKind::FRemPio2);
   case AVM::FMA_PSEUDO:
-  case AVM::FMA: return Typical(AVMCostKind::FMA);
+  case AVM::FMA:
+    return Typical(AVMCostKind::FMA);
   case AVM::FADD_PSEUDO:
     return Typical(AVMCostKind::FAdd);
   case AVM::FSUB_PSEUDO:

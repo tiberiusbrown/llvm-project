@@ -1,4 +1,4 @@
-//===-- AVMLoopStrengthReduce.cpp - Affine loop addresses ----------------===//
+//===- AVMLoopStrengthReduce.cpp - Affine loop addresses ------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
@@ -16,8 +16,8 @@
 #include "llvm/IR/ValueHandle.h"
 #include "llvm/InitializePasses.h"
 #include "llvm/Pass.h"
-#include "llvm/Transforms/Utils/ScalarEvolutionExpander.h"
 #include "llvm/Transforms/Utils/Local.h"
+#include "llvm/Transforms/Utils/ScalarEvolutionExpander.h"
 
 using namespace llvm;
 
@@ -184,26 +184,29 @@ static bool reduceUnitStrideLoop(Loop *L, ScalarEvolution &SE,
     }
 
   SCEVExpander Expander(SE, "avm.stream", /*PreserveLCSSA=*/true);
-  Type *PointerTy = Uses.front().Memory->getOperand(
-      PointerOperands.lookup(Uses.front().Memory))->getType();
+  Type *PointerTy =
+      Uses.front()
+          .Memory->getOperand(PointerOperands.lookup(Uses.front().Memory))
+          ->getType();
   Value *Start = Expander.expandCodeFor(Base->getStart(), PointerTy,
-                                       Preheader->getTerminator());
+                                        Preheader->getTerminator());
   IRBuilder<> PreBuilder(Preheader->getTerminator());
   Value *End = PreBuilder.CreateGEP(PreBuilder.getInt8Ty(), Start,
-                                   PreBuilder.getInt16(TripCount * Stride),
-                                   "avm.stream.end");
+                                    PreBuilder.getInt16(TripCount * Stride),
+                                    "avm.stream.end");
   auto *Pointer = PHINode::Create(PointerTy, 2, "avm.stream.ptr",
                                   Header->getFirstInsertionPt());
   Pointer->addIncoming(Start, Preheader);
   IRBuilder<> B(Branch);
   Value *Next = B.CreateGEP(B.getInt8Ty(), Pointer, B.getInt16(Stride),
-                           "avm.stream.next");
+                            "avm.stream.next");
   Pointer->addIncoming(Next, Header);
   SmallVector<WeakTrackingVH, 4> DeadAddresses;
   for (const AddressUse &U : Uses) {
     unsigned Operand = PointerOperands.lookup(U.Memory);
     DeadAddresses.push_back(U.Memory->getOperand(Operand));
-    const auto *Offset = cast<SCEVConstant>(SE.getMinusSCEV(U.Recurrence, Base));
+    const auto *Offset =
+        cast<SCEVConstant>(SE.getMinusSCEV(U.Recurrence, Base));
     IRBuilder<> MemoryBuilder(U.Memory);
     Value *Address = MemoryBuilder.CreateGEP(
         MemoryBuilder.getInt8Ty(), Pointer,
@@ -269,11 +272,10 @@ static bool preparePostIncrementAddressing(Loop *L, const DataLayout &DL) {
     // can be updated in place; program-space loads have no such distinction.
     // A single static use in a nested loop can still reuse the initial
     // pointer on every parent iteration, keeping it live across the scan.
-    if (AS == 0 &&
-        (L->getParentLoop() ||
-         llvm::any_of(PN.incoming_values(), [&](Value *Incoming) {
-           return Incoming != Increment && !Incoming->hasOneUse();
-         })))
+    if (AS == 0 && (L->getParentLoop() ||
+                    llvm::any_of(PN.incoming_values(), [&](Value *Incoming) {
+                      return Incoming != Increment && !Incoming->hasOneUse();
+                    })))
       continue;
     if (AS == 0) {
       // AS0 also contains the flash window. With a lower-register base its
@@ -287,8 +289,8 @@ static bool preparePostIncrementAddressing(Loop *L, const DataLayout &DL) {
       if (!Arg || Arg->getArgNo() > 1)
         continue;
       if (Arg->getArgNo() == 1) {
-        TypeSize FirstArgBits = DL.getTypeSizeInBits(
-            Arg->getParent()->getArg(0)->getType());
+        TypeSize FirstArgBits =
+            DL.getTypeSizeInBits(Arg->getParent()->getArg(0)->getType());
         if (FirstArgBits.isScalable() || FirstArgBits.getFixedValue() > 32)
           continue;
       }

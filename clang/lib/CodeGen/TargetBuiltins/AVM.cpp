@@ -1,4 +1,4 @@
-//===------ AVM.cpp - Emit LLVM Code for AVM builtins ---------------------===//
+//===- AVM.cpp - Lower AVM builtins to LLVM IR ----------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,7 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// This contains code to emit Builtin calls as LLVM code.
+// AVM intrinsics can have extra pointer operands to model the fixed memory
+// locations read and written by interpreter services.
 //
 //===----------------------------------------------------------------------===//
 

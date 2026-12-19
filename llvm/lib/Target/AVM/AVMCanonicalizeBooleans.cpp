@@ -1,4 +1,4 @@
-//===-- AVMCanonicalizeBooleans.cpp - Canonical boolean cleanup ----------===//
+//===- AVMCanonicalizeBooleans.cpp - Boolean cleanup ----------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -49,8 +49,7 @@ static std::optional<int64_t> getConstant(Register Reg,
     return std::nullopt;
 
   MachineInstr *Def = MRI.getVRegDef(Reg);
-  if (!Def || Def->getNumExplicitOperands() < 2 ||
-      !Def->getOperand(1).isImm())
+  if (!Def || Def->getNumExplicitOperands() < 2 || !Def->getOperand(1).isImm())
     return std::nullopt;
 
   switch (Def->getOpcode()) {
@@ -90,8 +89,8 @@ static bool proveBooleanExpression(Register Reg, Register Root,
     HasSeed = true;
     Proven = true;
   } else if (Def && Def->getOpcode() == AVM::XOR16_PSEUDO &&
-             Def->getNumExplicitOperands() >= 3 &&
-             Def->getOperand(1).isReg() && Def->getOperand(2).isReg()) {
+             Def->getNumExplicitOperands() >= 3 && Def->getOperand(1).isReg() &&
+             Def->getOperand(2).isReg()) {
     Register LHS = Def->getOperand(1).getReg();
     Register RHS = Def->getOperand(2).getReg();
     if (std::optional<int64_t> C = getConstant(LHS, MRI); C && *C == 1)
@@ -132,8 +131,8 @@ static bool isCanonicalBooleanPhi(Register Reg, MachineRegisterInfo &MRI) {
   bool HasSeed = false;
   for (unsigned I = 1; I < Def->getNumExplicitOperands(); I += 2) {
     if (!Def->getOperand(I).isReg() ||
-        !proveBooleanExpression(Def->getOperand(I).getReg(), Reg, MRI,
-                                Visiting, HasSeed))
+        !proveBooleanExpression(Def->getOperand(I).getReg(), Reg, MRI, Visiting,
+                                HasSeed))
       return false;
   }
   return HasSeed;
@@ -171,9 +170,8 @@ public:
       for (auto It = MBB.begin(); It != MBB.end();) {
         MachineInstr &MI = *It++;
         if (MI.getOpcode() != AVM::AND16_PSEUDO ||
-            MI.getNumExplicitOperands() < 3 ||
-            !MI.getOperand(0).isReg() || !MI.getOperand(1).isReg() ||
-            !MI.getOperand(2).isReg())
+            MI.getNumExplicitOperands() < 3 || !MI.getOperand(0).isReg() ||
+            !MI.getOperand(1).isReg() || !MI.getOperand(2).isReg())
           continue;
 
         Register Dst = MI.getOperand(0).getReg();

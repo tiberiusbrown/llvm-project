@@ -1,7 +1,7 @@
-//===-- llvm-avm-image.cpp - AVM flat image packer -----------------------===//
+//===- llvm-avm-image.cpp - AVM flat image packer -------------------------===//
 
-#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/BinaryFormat/AVM.h"
 #include "llvm/BinaryFormat/ELF.h"
@@ -30,9 +30,9 @@
 #include "llvm/Support/Path.h"
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/Support/WithColor.h"
-#include <zlib.h>
 #include <algorithm>
 #include <optional>
+#include <zlib.h>
 
 using namespace llvm;
 using namespace llvm::object;
@@ -45,30 +45,29 @@ static cl::opt<std::string> Output("o", cl::value_desc("file"),
                                    cl::Required);
 static cl::alias OutputLong("output", cl::desc("Alias for -o"),
                             cl::aliasopt(Output));
-static cl::opt<bool> Development(
-    "development",
-    cl::desc("Append a 4 KiB erased save area to a raw image"));
-static cl::opt<std::string> Interpreter(
-    "interpreter", cl::value_desc("interp.hex"),
-    cl::desc("Interpreter HEX to include in .arduboy output"));
-static cl::opt<std::string> Screenshot(
-    "screenshot", cl::value_desc("file.png"),
-    cl::desc("PNG screenshot to include in .arduboy output"));
+static cl::opt<bool>
+    Development("development",
+                cl::desc("Append a 4 KiB erased save area to a raw image"));
+static cl::opt<std::string>
+    Interpreter("interpreter", cl::value_desc("interp.hex"),
+                cl::desc("Interpreter HEX to include in .arduboy output"));
+static cl::opt<std::string>
+    Screenshot("screenshot", cl::value_desc("file.png"),
+               cl::desc("PNG screenshot to include in .arduboy output"));
 static cl::opt<std::string> Title(
     "title", cl::value_desc("text"),
     cl::desc("Title for .arduboy metadata (defaults to the ELF filename)"));
-static cl::opt<std::string> Author(
-    "author", cl::init("Unknown"), cl::value_desc("text"),
-    cl::desc("Author for .arduboy metadata"));
-static cl::opt<std::string> Description(
-    "description", cl::value_desc("text"),
-    cl::desc("Description for .arduboy metadata"));
-static cl::opt<std::string> Genre(
-    "genre", cl::value_desc("text"),
-    cl::desc("Genre for .arduboy metadata"));
-static cl::opt<std::string> Version(
-    "game-version", cl::init("1.0"), cl::value_desc("text"),
-    cl::desc("Version for .arduboy metadata"));
+static cl::opt<std::string> Author("author", cl::init("Unknown"),
+                                   cl::value_desc("text"),
+                                   cl::desc("Author for .arduboy metadata"));
+static cl::opt<std::string>
+    Description("description", cl::value_desc("text"),
+                cl::desc("Description for .arduboy metadata"));
+static cl::opt<std::string> Genre("genre", cl::value_desc("text"),
+                                  cl::desc("Genre for .arduboy metadata"));
+static cl::opt<std::string> Version("game-version", cl::init("1.0"),
+                                    cl::value_desc("text"),
+                                    cl::desc("Version for .arduboy metadata"));
 static cl::opt<bool> NoCrashInfo(
     "no-crash-info",
     cl::desc("Omit the compact AVD1 crash metadata and leave crashInfo zero"));
@@ -147,8 +146,8 @@ struct ZipEntry {
 
 static Error bad(const Twine &Message);
 
-static Expected<SmallVector<uint8_t, 0>> deflateZipEntry(
-    ArrayRef<uint8_t> Data) {
+static Expected<SmallVector<uint8_t, 0>>
+deflateZipEntry(ArrayRef<uint8_t> Data) {
   z_stream Stream = {};
   int Result = deflateInit2(&Stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED,
                             -MAX_WBITS, 8, Z_DEFAULT_STRATEGY);
@@ -175,8 +174,7 @@ static Expected<SmallVector<uint8_t, 0>> deflateZipEntry(
 
 // .arduboy is a ZIP archive. ZIP method 8 uses raw DEFLATE streams, without
 // the zlib header and checksum, and retains CRC-32 over the original bytes.
-static Expected<SmallVector<uint8_t, 0>> makeZip(
-    ArrayRef<ZipEntry> Entries) {
+static Expected<SmallVector<uint8_t, 0>> makeZip(ArrayRef<ZipEntry> Entries) {
   SmallVector<SmallVector<uint8_t, 0>, 4> CompressedEntries;
   for (const ZipEntry &Entry : Entries) {
     Expected<SmallVector<uint8_t, 0>> Compressed = deflateZipEntry(Entry.Data);
@@ -269,9 +267,9 @@ static Expected<uint32_t> checkedEnd(uint64_t Address, uint64_t Size,
 
 // Returns the final address of the single defined, externally visible
 // __avm_trap_entry symbol, or 0 when the image has no trap handler.
-static Expected<uint32_t>
-findTrapEntry(const ELFFile<ELF32LE> &ELF,
-              ArrayRef<ELF32LE::Shdr> Sections, StringRef InputName) {
+static Expected<uint32_t> findTrapEntry(const ELFFile<ELF32LE> &ELF,
+                                        ArrayRef<ELF32LE::Shdr> Sections,
+                                        StringRef InputName) {
   const char *TrapName = "__avm_trap_entry";
   uint32_t TrapEntry = 0;
   bool Found = false;
@@ -288,8 +286,10 @@ findTrapEntry(const ELFFile<ELF32LE> &ELF,
     for (const ELF32LE::Sym &Sym : *Symbols) {
       if (Sym.st_name >= Strtab->size())
         return bad(Twine("'") + InputName + "' has an invalid symbol name");
-      StringRef Name = StringRef(*Strtab).drop_front(Sym.st_name)
-                           .take_until([](char C) { return C == '\0'; });
+      StringRef Name =
+          StringRef(*Strtab).drop_front(Sym.st_name).take_until([](char C) {
+            return C == '\0';
+          });
       if (Name != TrapName || Sym.getBinding() == ELF::STB_LOCAL)
         continue;
       if (Found)
@@ -299,8 +299,7 @@ findTrapEntry(const ELFFile<ELF32LE> &ELF,
           Sym.st_shndx == ELF::SHN_ABS || Sym.st_shndx >= Sections.size())
         return bad(Twine("'") + TrapName + "' must be a defined code symbol");
       const ELF32LE::Shdr &Sec = Sections[Sym.st_shndx];
-      if (!(Sec.sh_flags & ELF::SHF_ALLOC) ||
-          !(Sec.sh_flags & AVMProgSpace) ||
+      if (!(Sec.sh_flags & ELF::SHF_ALLOC) || !(Sec.sh_flags & AVMProgSpace) ||
           !(Sec.sh_flags & ELF::SHF_EXECINSTR))
         return bad(Twine("'") + TrapName +
                    "' must lie in an executable AVM program-space section");
@@ -353,10 +352,10 @@ static Expected<bool> usesPersistence(ArrayRef<PayloadSection> Sections) {
       ArrayRef<uint8_t> Bytes = S.Contents.drop_front(Offset);
       MCInst Inst;
       uint64_t Size = 0;
-      auto Status =
-          Decoder->getInstruction(Inst, Size, Bytes, S.Address + Offset, nulls());
-      if (Status == MCDisassembler::Success && Size == 2 &&
-          Bytes[0] == 0xd7 && Bytes[1] >= 0x2c && Bytes[1] <= 0x2e)
+      auto Status = Decoder->getInstruction(Inst, Size, Bytes,
+                                            S.Address + Offset, nulls());
+      if (Status == MCDisassembler::Success && Size == 2 && Bytes[0] == 0xd7 &&
+          Bytes[1] >= 0x2c && Bytes[1] <= 0x2e)
         return true;
       Offset += std::max<uint64_t>(Size, 1);
     }
@@ -386,8 +385,8 @@ static Error checkNoOverlap(ArrayRef<PayloadSection> Sections,
 }
 
 static Expected<ArrayRef<uint8_t>> contents(const ELFFile<ELF32LE> &ELF,
-                                             const ELF32LE::Shdr &Sec,
-                                             StringRef Name) {
+                                            const ELF32LE::Shdr &Sec,
+                                            StringRef Name) {
   Expected<ArrayRef<uint8_t>> Bytes = ELF.getSectionContents(Sec);
   if (!Bytes)
     return Bytes.takeError();
@@ -479,8 +478,8 @@ static void coalesceLines(SmallVectorImpl<CodeRange> &Ranges) {
 // to its section. An unsized function ends at the next function start in its
 // section, or at the section end.
 static Expected<SmallVector<CodeRange, 0>>
-collectFunctions(const ELFFile<ELF32LE> &ELF,
-                 ArrayRef<ELF32LE::Shdr> Sections, StringRef InputName) {
+collectFunctions(const ELFFile<ELF32LE> &ELF, ArrayRef<ELF32LE::Shdr> Sections,
+                 StringRef InputName) {
   SmallVector<SymbolCandidate, 0> Candidates;
   for (const ELF32LE::Shdr &SymSec : Sections) {
     if (SymSec.sh_type != ELF::SHT_SYMTAB)
@@ -503,8 +502,10 @@ collectFunctions(const ELFFile<ELF32LE> &ELF,
         continue;
       if (Sym.st_name >= Strtab->size())
         return bad(Twine("'") + InputName + "' has an invalid symbol name");
-      StringRef Name = StringRef(*Strtab).drop_front(Sym.st_name)
-                           .take_until([](char C) { return C == '\0'; });
+      StringRef Name =
+          StringRef(*Strtab).drop_front(Sym.st_name).take_until([](char C) {
+            return C == '\0';
+          });
       if (Name.empty())
         continue;
       std::string Demangled = crashName(Name);
@@ -519,17 +520,18 @@ collectFunctions(const ELFFile<ELF32LE> &ELF,
 
   // Aliases at one start compete. Sized, externally visible, nonsynthetic
   // names win, and the name breaks any remaining tie.
-  llvm::sort(Candidates, [](const SymbolCandidate &A, const SymbolCandidate &B) {
-    if (A.Start != B.Start)
-      return A.Start < B.Start;
-    if ((A.Size != 0) != (B.Size != 0))
-      return A.Size != 0;
-    if (A.Global != B.Global)
-      return A.Global;
-    if (A.Synthetic != B.Synthetic)
-      return !A.Synthetic;
-    return A.Name < B.Name;
-  });
+  llvm::sort(Candidates,
+             [](const SymbolCandidate &A, const SymbolCandidate &B) {
+               if (A.Start != B.Start)
+                 return A.Start < B.Start;
+               if ((A.Size != 0) != (B.Size != 0))
+                 return A.Size != 0;
+               if (A.Global != B.Global)
+                 return A.Global;
+               if (A.Synthetic != B.Synthetic)
+                 return !A.Synthetic;
+               return A.Name < B.Name;
+             });
 
   SmallVector<CodeRange, 0> Ranges;
   SmallVector<SymbolCandidate, 0> Canonical;
@@ -563,8 +565,8 @@ collectLines(const ObjectFile &Obj, ArrayRef<ELF32LE::Shdr> Sections) {
   std::unique_ptr<DWARFContext> Ctx = DWARFContext::create(Obj);
   SmallVector<CodeRange, 0> Ranges;
   auto Warn = [](Error E) {
-    WithColor::warning(errs(), "llvm-avm-image") << toString(std::move(E))
-                                                  << '\n';
+    WithColor::warning(errs(), "llvm-avm-image")
+        << toString(std::move(E)) << '\n';
   };
   for (const std::unique_ptr<DWARFUnit> &Unit : Ctx->compile_units()) {
     Expected<const DWARFDebugLine::LineTable *> Table =
@@ -727,8 +729,9 @@ static uint32_t zigzagEncode(int32_t Value) {
 }
 
 // Encodes transitions as opcodes. Offsets receives the start of each opcode,
-// relative to the first opcode. File and Line track the last mapped state, which
-// an unmapped transition keeps, so a same-file mapping can resume from it.
+// relative to the first opcode. File and Line track the last mapped state,
+// which an unmapped transition keeps, so a same-file mapping can resume from
+// it.
 static Error encodeSourceStream(ArrayRef<SourceTransition> Transitions,
                                 SmallVectorImpl<uint8_t> &Stream,
                                 SmallVectorImpl<uint32_t> &Offsets) {
@@ -755,7 +758,8 @@ static Error encodeSourceStream(ArrayRef<SourceTransition> Transitions,
     } else {
       int32_t LineDelta = int32_t(T.Line) - int32_t(Line);
       if (PCDelta <= 16 && LineDelta >= -4 && LineDelta <= 3) {
-        Stream.push_back(uint8_t((uint32_t(LineDelta + 4) << 4) | (PCDelta - 1)));
+        Stream.push_back(
+            uint8_t((uint32_t(LineDelta + 4) << 4) | (PCDelta - 1)));
       } else if (PCDelta <= CrashOpShortLargeMaxPC) {
         Stream.push_back(CrashOpShortLargeBase + PCDelta);
         appendULEB128(Stream, zigzagEncode(LineDelta));
@@ -797,7 +801,8 @@ encodeCrashInfo(ArrayRef<CodeRange> Functions, ArrayRef<CodeRange> Lines) {
   if (Functions.size() > CrashMaxRecords)
     return bad("crash metadata exceeds 65535 function records");
 
-  // Function names are interned first, then filenames in first-occurrence order.
+  // Function names are interned first, then filenames in first-occurrence
+  // order.
   CrashStringPool Strings;
   SmallVector<uint32_t, 0> NameOffsets;
   for (const CodeRange &F : Functions)
@@ -984,13 +989,15 @@ findExceptionAnchor(const ELFFile<ELF32LE> &ELF,
     for (const ELF32LE::Sym &Sym : *Symbols) {
       if (Sym.st_name >= Strtab->size())
         return bad(Twine("'") + InputName + "' has an invalid symbol name");
-      StringRef Name = StringRef(*Strtab).drop_front(Sym.st_name)
-                           .take_until([](char C) { return C == '\0'; });
+      StringRef Name =
+          StringRef(*Strtab).drop_front(Sym.st_name).take_until([](char C) {
+            return C == '\0';
+          });
       if (Name != ExceptionAnchorName)
         continue;
       if (Anchor)
-        return bad(Twine("multiple definitions of '") +
-                   ExceptionAnchorName + "'");
+        return bad(Twine("multiple definitions of '") + ExceptionAnchorName +
+                   "'");
       if (Sym.st_shndx == ELF::SHN_UNDEF || Sym.st_shndx == ELF::SHN_COMMON ||
           Sym.st_shndx == ELF::SHN_ABS || Sym.st_shndx >= Sections.size())
         return bad(Twine("'") + ExceptionAnchorName +
@@ -1017,14 +1024,14 @@ findExceptionAnchor(const ELFFile<ELF32LE> &ELF,
 }
 
 struct ExceptionRow {
-  uint32_t Pc;                   // absolute address of the row
-  uint8_t Flags;                 // saved mask in bits 3:0, r3 base in bit 7
+  uint32_t Pc;   // absolute address of the row
+  uint8_t Flags; // saved mask in bits 3:0, r3 base in bit 7
   int16_t CFAOffset;
   SmallVector<int16_t, 4> Slots; // one per saved register, in r0-r3 order
 };
 
-// One catch entry of an action list. TypeAddress is the 24-bit program address of
-// the catch's RTTI descriptor, and it is zero for catch(...).
+// One catch entry of an action list. TypeAddress is the 24-bit program address
+// of the catch's RTTI descriptor, and it is zero for catch(...).
 struct ExceptionCatch {
   uint16_t Selector;
   uint32_t TypeAddress;
@@ -1034,8 +1041,8 @@ struct ExceptionCatch {
   }
 };
 
-// The actions of one landing pad: whether it cleans up, and its catch entries in
-// clause order. A catch-all entry, if present, is last.
+// The actions of one landing pad: whether it cleans up, and its catch entries
+// in clause order. A catch-all entry, if present, is last.
 struct ExceptionAction {
   bool HasCleanup = false;
   SmallVector<ExceptionCatch, 4> Catches;
@@ -1082,8 +1089,9 @@ decodeUnwindRows(const dwarf::FDE &Fde, uint32_t Start, uint32_t End,
                  StringRef InputName) {
   Expected<dwarf::UnwindTable> Table = createUnwindTable(&Fde);
   if (!Table)
-    return bad(Twine("'") + InputName + "' has unsupported unwind information: " +
-               toString(Table.takeError()));
+    return bad(
+        Twine("'") + InputName +
+        "' has unsupported unwind information: " + toString(Table.takeError()));
 
   SmallVector<ExceptionRow, 8> Rows;
   for (const dwarf::UnwindRow &Row : *Table) {
@@ -1144,8 +1152,8 @@ decodeUnwindRows(const dwarf::FDE &Fde, uint32_t Start, uint32_t End,
   return Rows;
 }
 
-// Returns 1 when Address lies in a program-space section, where RTTI descriptors
-// are placed.
+// Returns 1 when Address lies in a program-space section, where RTTI
+// descriptors are placed.
 static bool inProgramSpace(ArrayRef<PayloadSection> Program, uint32_t Address) {
   for (const PayloadSection &S : Program)
     if ((S.Flags & AVMProgSpace) && Address >= S.Address &&
@@ -1154,9 +1162,10 @@ static bool inProgramSpace(ArrayRef<PayloadSection> Program, uint32_t Address) {
   return false;
 }
 
-// Decodes the action list at Offset in Pool, and returns the offset after it. The
-// list must be complete, its selectors must be nonzero and distinct, a catch-all
-// must be last, and every typed entry must name a program-space descriptor.
+// Decodes the action list at Offset in Pool, and returns the offset after it.
+// The list must be complete, its selectors must be nonzero and distinct, a
+// catch-all must be last, and every typed entry must name a program-space
+// descriptor.
 static Expected<size_t> decodeActionList(ArrayRef<uint8_t> Pool, size_t Offset,
                                          ArrayRef<PayloadSection> Program,
                                          StringRef InputName,
@@ -1165,11 +1174,14 @@ static Expected<size_t> decodeActionList(ArrayRef<uint8_t> Pool, size_t Offset,
     return bad(Twine("'") + InputName + "' has a truncated exception action");
   uint8_t Flags = Pool[Offset];
   if (Flags & ~EHActionCleanup)
-    return bad(Twine("'") + InputName + "' has an exception action with reserved flags");
+    return bad(Twine("'") + InputName +
+               "' has an exception action with reserved flags");
   uint16_t Count = Pool[Offset + 1] | (Pool[Offset + 2] << 8);
   if (Flags == 0 && Count == 0)
-    return bad(Twine("'") + InputName + "' has an exception action that does nothing");
-  if (Pool.size() - Offset - EHActionHeaderSize < size_t(Count) * EHCatchEntrySize)
+    return bad(Twine("'") + InputName +
+               "' has an exception action that does nothing");
+  if (Pool.size() - Offset - EHActionHeaderSize <
+      size_t(Count) * EHCatchEntrySize)
     return bad(Twine("'") + InputName + "' has truncated catch entries");
 
   Action = ExceptionAction();
@@ -1180,10 +1192,12 @@ static Expected<size_t> decodeActionList(ArrayRef<uint8_t> Pool, size_t Offset,
     Catch.Selector = Entry[0] | (Entry[1] << 8);
     Catch.TypeAddress = Entry[2] | (Entry[3] << 8) | (Entry[4] << 16);
     if (Catch.Selector == 0)
-      return bad(Twine("'") + InputName + "' has a catch entry with selector zero");
+      return bad(Twine("'") + InputName +
+                 "' has a catch entry with selector zero");
     if (Catch.TypeAddress == 0) {
       if (I + 1 != Count)
-        return bad(Twine("'") + InputName + "' has a catch-all that is not last");
+        return bad(Twine("'") + InputName +
+                   "' has a catch-all that is not last");
     } else if (!inProgramSpace(Program, Catch.TypeAddress)) {
       return bad(Twine("'") + InputName + "' has a catch type at 0x" +
                  Twine::utohexstr(Catch.TypeAddress) +
@@ -1209,18 +1223,20 @@ static void appendActionList(SmallVectorImpl<uint8_t> &Out,
   }
 }
 
-// Packs one record of .avm.eh_sites, which is followed by its action pool. Records
-// are emitted only for functions with landing pads, so a missing record means no
-// handler. The pool is decoded here, and every list must be used by a site.
+// Packs one record of .avm.eh_sites, which is followed by its action pool.
+// Records are emitted only for functions with landing pads, so a missing record
+// means no handler. The pool is decoded here, and every list must be used by a
+// site.
 static Error appendSiteRecords(ArrayRef<uint8_t> Bytes, StringRef InputName,
                                ArrayRef<PayloadSection> Program,
                                SmallVectorImpl<ExceptionFunction> &Functions) {
   size_t Offset = 0;
   while (Offset < Bytes.size()) {
     if (Bytes.size() - Offset < EHSitesRecordHeaderSize)
-      return bad(Twine("'") + InputName + "' has a truncated .avm.eh_sites record");
-    uint32_t Start = Bytes[Offset] | (Bytes[Offset + 1] << 8) |
-                     (Bytes[Offset + 2] << 16);
+      return bad(Twine("'") + InputName +
+                 "' has a truncated .avm.eh_sites record");
+    uint32_t Start =
+        Bytes[Offset] | (Bytes[Offset + 1] << 8) | (Bytes[Offset + 2] << 16);
     uint32_t End = Bytes[Offset + 3] | (Bytes[Offset + 4] << 8) |
                    (Bytes[Offset + 5] << 16);
     uint16_t Count = Bytes[Offset + 6] | (Bytes[Offset + 7] << 8);
@@ -1229,9 +1245,11 @@ static Error appendSiteRecords(ArrayRef<uint8_t> Bytes, StringRef InputName,
     Offset += EHSitesRecordHeaderSize;
     size_t SitesSize = size_t(Count) * EHSiteSize;
     if (Bytes.size() - Offset < SitesSize)
-      return bad(Twine("'") + InputName + "' has truncated .avm.eh_sites sites");
+      return bad(Twine("'") + InputName +
+                 "' has truncated .avm.eh_sites sites");
     if (Bytes.size() - Offset - SitesSize < PoolSize)
-      return bad(Twine("'") + InputName + "' has a truncated exception action pool");
+      return bad(Twine("'") + InputName +
+                 "' has a truncated exception action pool");
     ArrayRef<uint8_t> Sites = Bytes.slice(Offset, SitesSize);
     ArrayRef<uint8_t> Pool = Bytes.slice(Offset + SitesSize, PoolSize);
     Offset += SitesSize + PoolSize;
@@ -1244,7 +1262,8 @@ static Error appendSiteRecords(ArrayRef<uint8_t> Bytes, StringRef InputName,
       return bad(Twine("exception sites at 0x") + Twine::utohexstr(Start) +
                  " do not match a function with unwind information");
     if (!Fn->Sites.empty())
-      return bad(Twine("duplicate exception sites for 0x") + Twine::utohexstr(Start));
+      return bad(Twine("duplicate exception sites for 0x") +
+                 Twine::utohexstr(Start));
 
     // The lists are back to back. A site names a list by one plus its offset.
     SmallVector<ExceptionAction, 8> Lists;
@@ -1270,15 +1289,18 @@ static Error appendSiteRecords(ArrayRef<uint8_t> Bytes, StringRef InputName,
       uint32_t Action = P[9] | (P[10] << 8) | (P[11] << 16);
       if (Action == 0) {
         if (Site.LandingPad != 0)
-          return bad(Twine("exception site at 0x") + Twine::utohexstr(Site.Start) +
+          return bad(Twine("exception site at 0x") +
+                     Twine::utohexstr(Site.Start) +
                      " has a landing pad but no action");
       } else {
         if (Site.LandingPad == 0)
-          return bad(Twine("exception site at 0x") + Twine::utohexstr(Site.Start) +
+          return bad(Twine("exception site at 0x") +
+                     Twine::utohexstr(Site.Start) +
                      " has an action but no landing pad");
         auto Found = llvm::find(ListOffsets, Action - 1);
         if (Found == ListOffsets.end())
-          return bad(Twine("exception site at 0x") + Twine::utohexstr(Site.Start) +
+          return bad(Twine("exception site at 0x") +
+                     Twine::utohexstr(Site.Start) +
                      " does not name an action list");
         size_t Index = Found - ListOffsets.begin();
         Used[Index] = true;
@@ -1287,7 +1309,8 @@ static Error appendSiteRecords(ArrayRef<uint8_t> Bytes, StringRef InputName,
       Fn->Sites.push_back(Site);
     }
     if (!llvm::all_of(Used, [](bool U) { return U; }))
-      return bad(Twine("'") + InputName + "' has an action list that no site uses");
+      return bad(Twine("'") + InputName +
+                 "' has an action list that no site uses");
   }
   return Error::success();
 }
@@ -1300,13 +1323,15 @@ static Error appendCallRecords(ArrayRef<uint8_t> Bytes, StringRef InputName,
   size_t Offset = 0;
   while (Offset < Bytes.size()) {
     if (Bytes.size() - Offset < EHCallsRecordHeaderSize)
-      return bad(Twine("'") + InputName + "' has a truncated .avm.eh_calls record");
-    uint32_t Start = Bytes[Offset] | (Bytes[Offset + 1] << 8) |
-                     (Bytes[Offset + 2] << 16);
+      return bad(Twine("'") + InputName +
+                 "' has a truncated .avm.eh_calls record");
+    uint32_t Start =
+        Bytes[Offset] | (Bytes[Offset + 1] << 8) | (Bytes[Offset + 2] << 16);
     uint16_t Count = Bytes[Offset + 3] | (Bytes[Offset + 4] << 8);
     Offset += EHCallsRecordHeaderSize;
     if (Bytes.size() - Offset < size_t(Count) * EHCallRecordSize)
-      return bad(Twine("'") + InputName + "' has truncated .avm.eh_calls entries");
+      return bad(Twine("'") + InputName +
+                 "' has truncated .avm.eh_calls entries");
 
     ExceptionFunction *Fn = nullptr;
     for (ExceptionFunction &F : Functions)
@@ -1316,7 +1341,8 @@ static Error appendCallRecords(ArrayRef<uint8_t> Bytes, StringRef InputName,
       return bad(Twine("call records at 0x") + Twine::utohexstr(Start) +
                  " do not match a function with unwind information");
     if (!Fn->Calls.empty())
-      return bad(Twine("duplicate call records for 0x") + Twine::utohexstr(Start));
+      return bad(Twine("duplicate call records for 0x") +
+                 Twine::utohexstr(Start));
 
     for (uint16_t I = 0; I < Count; ++I, Offset += EHCallRecordSize) {
       const uint8_t *P = Bytes.data() + Offset;
@@ -1340,12 +1366,13 @@ static Expected<uint32_t> recordOffset(const SmallVectorImpl<uint8_t> &Out,
   return static_cast<uint32_t>(Offset);
 }
 
-// The runtime locates the sites, calls, and action pool from the two offsets, so
-// the packer checks them before writing. The rows fill the bytes between the header
-// and SitesOffset, and each row has five to thirteen bytes. The sites, the calls,
-// and the action pool fill the rest of the record exactly.
-static Error checkRecordOffsets(const ExceptionFunction &Fn, uint32_t SitesOffset,
-                                uint32_t NextOffset, uint32_t PoolSize) {
+// The runtime locates the sites, calls, and action pool from the two offsets,
+// so the packer checks them before writing. The rows fill the bytes between the
+// header and SitesOffset, and each row has five to thirteen bytes. The sites,
+// the calls, and the action pool fill the rest of the record exactly.
+static Error checkRecordOffsets(const ExceptionFunction &Fn,
+                                uint32_t SitesOffset, uint32_t NextOffset,
+                                uint32_t PoolSize) {
   uint32_t Rows = Fn.Rows.size();
   if (SitesOffset < EHFunctionHeaderSize + EHRowHeaderSize * Rows ||
       SitesOffset > EHFunctionHeaderSize + EHRowMaxSize * Rows)
@@ -1357,13 +1384,15 @@ static Error checkRecordOffsets(const ExceptionFunction &Fn, uint32_t SitesOffse
                   PoolSize;
   if (NextOffset < SitesOffset || NextOffset - SitesOffset != Body)
     return bad(Twine("function at 0x") + Twine::utohexstr(Fn.Start) +
-               " has a next-record offset that does not match its sites, calls, and actions");
+               " has a next-record offset that does not match its sites, "
+               "calls, and actions");
   return Error::success();
 }
 
-// Checks the function index and the record chain of the emitted block. The runtime
-// relies on these properties, so the packer checks the bytes it wrote. Each step
-// computes with 64-bit operands and tests the bounds before it subtracts.
+// Checks the function index and the record chain of the emitted block. The
+// runtime relies on these properties, so the packer checks the bytes it wrote.
+// Each step computes with 64-bit operands and tests the bounds before it
+// subtracts.
 static Error checkFunctionIndex(ArrayRef<uint8_t> Block,
                                 ArrayRef<ExceptionFunction> Functions) {
   auto Read24 = [&Block](uint64_t Offset) -> uint64_t {
@@ -1371,8 +1400,10 @@ static Error checkFunctionIndex(ArrayRef<uint8_t> Block,
            (uint64_t(Block[Offset + 2]) << 16);
   };
   const uint64_t Size = Block.size();
-  // The first record follows the index, and every record follows the one before it.
-  uint64_t Expected = EHHeaderSize + EHIndexEntrySize * uint64_t(Functions.size());
+  // The first record follows the index, and every record follows the one before
+  // it.
+  uint64_t Expected =
+      EHHeaderSize + EHIndexEntrySize * uint64_t(Functions.size());
   uint64_t PreviousStart = 0;
   for (size_t I = 0; I < Functions.size(); ++I) {
     const uint64_t Entry = EHHeaderSize + EHIndexEntrySize * uint64_t(I);
@@ -1391,7 +1422,8 @@ static Error checkFunctionIndex(ArrayRef<uint8_t> Block,
                  " does not match its index entry");
     const uint64_t Next = Read24(Offset + 15);
     if (Next < EHFunctionHeaderSize || Next > Size - Offset)
-      return bad(Twine("AVEH5 record ") + Twine(I) + " has an invalid next offset");
+      return bad(Twine("AVEH5 record ") + Twine(I) +
+                 " has an invalid next offset");
     Expected = Offset + Next;
     PreviousStart = Start;
   }
@@ -1425,15 +1457,16 @@ buildExceptionMetadata(const ELFFile<ELF32LE> &ELF,
                "' references the exception runtime but has no .debug_frame "
                "unwind information");
 
-  Expected<ArrayRef<uint8_t>> FrameBytes = contents(ELF, *Frame, ".debug_frame");
+  Expected<ArrayRef<uint8_t>> FrameBytes =
+      contents(ELF, *Frame, ".debug_frame");
   if (!FrameBytes)
     return FrameBytes.takeError();
   DWARFDataExtractor Data(*FrameBytes, /*IsLittleEndian=*/true,
                           /*AddressSize=*/3);
   DWARFDebugFrame DebugFrame(Triple::avm, /*IsEH=*/false);
   if (Error E = DebugFrame.parse(Data))
-    return bad(Twine("'") + InputName + "' has malformed .debug_frame: " +
-               toString(std::move(E)));
+    return bad(Twine("'") + InputName +
+               "' has malformed .debug_frame: " + toString(std::move(E)));
 
   SmallVector<ExceptionFunction, 16> Functions;
   for (const dwarf::FrameEntry &Entry : DebugFrame.entries()) {
@@ -1447,7 +1480,8 @@ buildExceptionMetadata(const ELFFile<ELF32LE> &ELF,
       continue;
     // An empty function (for example an out-of-line __builtin_unreachable
     // wrapper at O0) can retain an FDE without describing any instructions.
-    // It needs no unwind record and may share its address with the next function.
+    // It needs no unwind record and may share its address with the next
+    // function.
     if (Range == 0)
       continue;
     const PayloadSection *Code = nullptr;
@@ -1472,10 +1506,10 @@ buildExceptionMetadata(const ELFFile<ELF32LE> &ELF,
     Fn.Rows = std::move(*Rows);
     Functions.push_back(std::move(Fn));
   }
-  llvm::sort(Functions, [](const ExceptionFunction &A,
-                           const ExceptionFunction &B) {
-    return A.Start < B.Start;
-  });
+  llvm::sort(Functions,
+             [](const ExceptionFunction &A, const ExceptionFunction &B) {
+               return A.Start < B.Start;
+             });
   for (size_t I = 1; I < Functions.size(); ++I)
     if (Functions[I].Start < Functions[I - 1].End)
       return bad(Twine("overlapping unwind ranges at 0x") +
@@ -1506,9 +1540,11 @@ buildExceptionMetadata(const ELFFile<ELF32LE> &ELF,
     });
     for (size_t I = 0; I < Fn.Calls.size(); ++I) {
       const ExceptionCall &Call = Fn.Calls[I];
-      // Each return PC follows its call instruction, so it lies in (Start, End].
+      // Each return PC follows its call instruction, so it lies in (Start,
+      // End].
       if (Call.ReturnPc <= Fn.Start || Call.ReturnPc > Fn.End)
-        return bad(Twine("call return PC 0x") + Twine::utohexstr(Call.ReturnPc) +
+        return bad(Twine("call return PC 0x") +
+                   Twine::utohexstr(Call.ReturnPc) +
                    " lies outside its function");
       if (I > 0 && Fn.Calls[I - 1].ReturnPc == Call.ReturnPc)
         return bad(Twine("duplicate call record at 0x") +
@@ -1522,13 +1558,15 @@ buildExceptionMetadata(const ELFFile<ELF32LE> &ELF,
     });
     uint32_t PreviousEnd = Fn.Start;
     for (const ExceptionSite &Site : Fn.Sites) {
-      if (Site.Start >= Site.End || Site.Start < PreviousEnd || Site.End > Fn.End)
+      if (Site.Start >= Site.End || Site.Start < PreviousEnd ||
+          Site.End > Fn.End)
         return bad(Twine("invalid exception site at 0x") +
                    Twine::utohexstr(Site.Start));
       if (!Site.Action) {
         if (Site.LandingPad != 0)
           return bad(Twine("exception site at 0x") +
-                     Twine::utohexstr(Site.Start) + " has a landing pad but no handler");
+                     Twine::utohexstr(Site.Start) +
+                     " has a landing pad but no handler");
       } else if (Site.LandingPad < Fn.Start || Site.LandingPad >= Fn.End) {
         return bad(Twine("landing pad 0x") + Twine::utohexstr(Site.LandingPad) +
                    " lies outside its function");
@@ -1550,15 +1588,17 @@ buildExceptionMetadata(const ELFFile<ELF32LE> &ELF,
   if (Functions.size() > 0xffff)
     return bad("AVEH5 exceeds 65535 functions");
   // The index comes right after the header, and the first record follows it.
-  if (EHHeaderSize + EHIndexEntrySize * uint64_t(Functions.size()) > MaxFlashSize)
+  if (EHHeaderSize + EHIndexEntrySize * uint64_t(Functions.size()) >
+      MaxFlashSize)
     return bad("AVEH5 function index exceeds the 24-bit block size");
   SmallVector<uint8_t, 0> Out;
   for (char C : StringRef("AVEH5"))
     Out.push_back(static_cast<uint8_t>(C));
   append16(Out, static_cast<uint16_t>(Functions.size()));
   append24Value(Out, 0); // block size, patched below
-  // One index entry per function: its start, then its record offset. The offset is
-  // patched when the record is written, because the record's position is not known yet.
+  // One index entry per function: its start, then its record offset. The offset
+  // is patched when the record is written, because the record's position is not
+  // known yet.
   for (const ExceptionFunction &Fn : Functions) {
     append24Value(Out, Fn.Start);
     append24Value(Out, 0);
@@ -1651,7 +1691,8 @@ buildExceptionMetadata(const ELFFile<ELF32LE> &ELF,
 }
 
 static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
-  Expected<OwningBinary<ObjectFile>> Binary = ObjectFile::createObjectFile(Input);
+  Expected<OwningBinary<ObjectFile>> Binary =
+      ObjectFile::createObjectFile(Input);
   if (!Binary)
     return createFileError(InputName, Binary.takeError());
   auto *ELFObj = dyn_cast<ELF32LEObjectFile>(Binary->getBinary());
@@ -1706,7 +1747,8 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
     if (Alloc && (S.sh_flags & ELF::SHF_COMPRESSED))
       return bad(Twine("allocated AVM section '") + Name + "' is compressed");
     if (Alloc && (S.sh_type == ELF::SHT_REL || S.sh_type == ELF::SHT_RELA))
-      return bad(Twine("allocated relocation section '") + Name + "' is unsupported");
+      return bad(Twine("allocated relocation section '") + Name +
+                 "' is unsupported");
     if (S.sh_type == ELF::SHT_SYMTAB) {
       Expected<ArrayRef<ELF32LE::Sym>> Symbols =
           ELF.getSectionContentsAsArray<ELF32LE::Sym>(S);
@@ -1728,7 +1770,8 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
         SeenFlash = true;
         if (S.sh_type != ELF::SHT_PROGBITS ||
             (S.sh_flags & (ELF::SHF_WRITE | ELF::SHF_EXECINSTR)))
-          return bad("AVM flash section '.flash' must be read-only SHT_PROGBITS");
+          return bad(
+              "AVM flash section '.flash' must be read-only SHT_PROGBITS");
         if (S.sh_addr != FlashWindowStart)
           return bad("AVM .flash must begin at AS0 address 0x0b00");
         if (S.sh_size > FlashWindowSize)
@@ -1747,10 +1790,13 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
         continue;
       }
       if (Name != ".data")
-        return bad(Twine("unsupported allocated data-space section '") + Name + "'");
+        return bad(Twine("unsupported allocated data-space section '") + Name +
+                   "'");
       if (S.sh_type != ELF::SHT_PROGBITS ||
-          (S.sh_flags & (ELF::SHF_WRITE | ELF::SHF_EXECINSTR)) != ELF::SHF_WRITE)
-        return bad(Twine("AVM data section '") + Name + "' has invalid type or flags");
+          (S.sh_flags & (ELF::SHF_WRITE | ELF::SHF_EXECINSTR)) !=
+              ELF::SHF_WRITE)
+        return bad(Twine("AVM data section '") + Name +
+                   "' has invalid type or flags");
       if (Data)
         return bad("multiple .data output sections are unsupported");
       Data = &S;
@@ -1761,7 +1807,8 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
       return bad(Twine("AVM program-space section '") + Name + "' is writable");
     if (S.sh_type != ELF::SHT_PROGBITS && S.sh_type != ELF::SHT_INIT_ARRAY &&
         S.sh_type != ELF::SHT_FINI_ARRAY)
-      return bad(Twine("unsupported allocated program-space section '") + Name + "'");
+      return bad(Twine("unsupported allocated program-space section '") + Name +
+                 "'");
     Expected<ArrayRef<uint8_t>> Bytes = contents(ELF, S, Name);
     if (!Bytes)
       return Bytes.takeError();
@@ -1803,7 +1850,8 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
     return E;
   if (H.e_entry > AVM::ProgramAddressMask || H.e_entry < HeaderSize ||
       !EntryIsLiveCode)
-    return bad("ELF entry point is not a byte in an executable AVM program-space section");
+    return bad("ELF entry point is not a byte in an executable AVM "
+               "program-space section");
 
   Expected<uint32_t> TrapEntry = findTrapEntry(ELF, *SectionsOrErr, InputName);
   if (!TrapEntry)
@@ -1816,8 +1864,7 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
   uint64_t Room = CrashStart <= MaxPayloadEnd ? MaxPayloadEnd - CrashStart : 0;
   SmallVector<uint8_t, 0> CrashBlock;
   if (!NoCrashInfo)
-    CrashBlock =
-        buildCrashInfo(*ELFObj, ELF, *SectionsOrErr, InputName, Room);
+    CrashBlock = buildCrashInfo(*ELFObj, ELF, *SectionsOrErr, InputName, Room);
   uint64_t FinalPayloadEnd = PayloadEnd;
   if (!CrashBlock.empty())
     FinalPayloadEnd = CrashStart + CrashBlock.size();
@@ -1859,12 +1906,14 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
       return UsesPersistence.takeError();
     IncludeSave = *UsesPersistence;
   }
-  if (IncludeSave &&
-      *FileSize > MaxFlashSize - DevelopmentSaveSize)
+  if (IncludeSave && *FileSize > MaxFlashSize - DevelopmentSaveSize)
     return bad("AVM image leaves no room for a 4 KiB save area");
   SmallVector<uint8_t, 0> Image(*FileSize, 0xff);
   std::fill(Image.begin(), Image.begin() + HeaderSize, 0);
-  Image[0] = 0x41; Image[1] = 0x56; Image[2] = 0x4d; Image[3] = 0x01;
+  Image[0] = 0x41;
+  Image[1] = 0x56;
+  Image[2] = 0x4d;
+  Image[3] = 0x01;
   Image[4] = AVM::RuntimeVersion;
   write24(Image, 5, H.e_entry);
   write16le(Image.data() + 8, DataSize);
@@ -1881,29 +1930,33 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
     write24(Image, *AnchorAddress, static_cast<uint32_t>(ExceptionStart));
   }
   size_t Tail = Image.size() - 8;
-  Image[Tail] = 0x41; Image[Tail + 1] = 0x56;
-  Image[Tail + 2] = 0x54; Image[Tail + 3] = 0x01;
+  Image[Tail] = 0x41;
+  Image[Tail + 1] = 0x56;
+  Image[Tail + 2] = 0x54;
+  Image[Tail + 3] = 0x01;
   write16le(Image.data() + Tail + 4, *FileSize / PageSize);
   write16le(Image.data() + Tail + 6, 0);
-  write32le(Image.data() + 0xfc, crc32(ArrayRef<uint8_t>(Image).take_front(0xfc)));
+  write32le(Image.data() + 0xfc,
+            crc32(ArrayRef<uint8_t>(Image).take_front(0xfc)));
 
   if (Arduboy) {
-    StringRef InterpreterPath = Interpreter.empty() ? DefaultInterpreter
-                                                    : StringRef(Interpreter);
-    ErrorOr<std::unique_ptr<MemoryBuffer>> Hex = MemoryBuffer::getFile(InterpreterPath);
+    StringRef InterpreterPath =
+        Interpreter.empty() ? DefaultInterpreter : StringRef(Interpreter);
+    ErrorOr<std::unique_ptr<MemoryBuffer>> Hex =
+        MemoryBuffer::getFile(InterpreterPath);
     if (!Hex)
       return createFileError(InterpreterPath, Hex.getError());
     StringRef HexBytes = (*Hex)->getBuffer();
     if (HexBytes.empty())
       return bad("interpreter HEX is empty");
-    std::string GameTitle = Title.empty() ? sys::path::stem(InputName).str()
-                                          : Title;
+    std::string GameTitle =
+        Title.empty() ? sys::path::stem(InputName).str() : Title;
     if (GameTitle.empty() || Author.empty() || Version.empty())
       return bad(".arduboy title, author, and game version must not be empty");
-    std::string Info = "{\"schemaVersion\":3,\"title\":" +
-                       jsonString(GameTitle) + ",\"author\":" +
-                       jsonString(Author) + ",\"version\":" +
-                       jsonString(Version);
+    std::string Info =
+        "{\"schemaVersion\":3,\"title\":" + jsonString(GameTitle) +
+        ",\"author\":" + jsonString(Author) +
+        ",\"version\":" + jsonString(Version);
     if (!Description.empty())
       Info += ",\"description\":" + jsonString(Description);
     if (!Genre.empty())
@@ -1927,11 +1980,11 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
     Info += ",\"device\":\"ArduboyFX\"}]}\n";
     SmallVector<uint8_t, DevelopmentSaveSize> Save(DevelopmentSaveSize, 0xff);
     SmallVector<ZipEntry, 5> Entries = {
-        {"info.json", ArrayRef<uint8_t>(
-                          reinterpret_cast<const uint8_t *>(Info.data()),
-                          Info.size())},
-        {"interp.hex", ArrayRef<uint8_t>(
-                           reinterpret_cast<const uint8_t *>(HexBytes.data()),
+        {"info.json",
+         ArrayRef<uint8_t>(reinterpret_cast<const uint8_t *>(Info.data()),
+                           Info.size())},
+        {"interp.hex",
+         ArrayRef<uint8_t>(reinterpret_cast<const uint8_t *>(HexBytes.data()),
                            HexBytes.size())},
         {"fxdata.bin", Image},
     };
@@ -1971,9 +2024,8 @@ int main(int argc, char **argv) {
   sys::path::remove_filename(DefaultInterpreter);
   sys::path::append(DefaultInterpreter, "avm", "interp.hex");
   if (Error E = packageELF(Input, DefaultInterpreter)) {
-    WithColor::error(errs(), "llvm-avm-image") << Input << ": "
-                                                 << toString(std::move(E))
-                                                 << '\n';
+    WithColor::error(errs(), "llvm-avm-image")
+        << Input << ": " << toString(std::move(E)) << '\n';
     return 1;
   }
   return 0;

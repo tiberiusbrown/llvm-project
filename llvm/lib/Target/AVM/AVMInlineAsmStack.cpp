@@ -1,5 +1,4 @@
-//===-- AVMInlineAsmStack.cpp - Inline assembly stack certification
-//--------===//
+//===- AVMInlineAsmStack.cpp - Inline assembly stack analysis -------------===//
 
 #include "AVMInlineAsmStack.h"
 #include "MCTargetDesc/AVMMCTargetDesc.h"

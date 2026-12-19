@@ -1,4 +1,5 @@
-//===--- AVM.h - AVM SDK toolchain -------------------------------*- C++ -*-===//
+//===- AVM.h - AVM SDK toolchain --------------------------------*- C++ -*-===//
+
 #ifndef LLVM_CLANG_LIB_DRIVER_TOOLCHAINS_AVM_H
 #define LLVM_CLANG_LIB_DRIVER_TOOLCHAINS_AVM_H
 
@@ -21,21 +22,22 @@ public:
   bool isPICDefaultForced() const override { return false; }
   bool SupportsProfiling() const override { return false; }
   unsigned GetDefaultDwarfVersion() const override { return 4; }
-  UnwindTableLevel getDefaultUnwindTableLevel(
-      const llvm::opt::ArgList &) const override {
+  UnwindTableLevel
+  getDefaultUnwindTableLevel(const llvm::opt::ArgList &) const override {
     return UnwindTableLevel::None;
   }
 
   std::string computeSysRoot() const override;
-  void AddClangSystemIncludeArgs(const llvm::opt::ArgList &DriverArgs,
-                                 llvm::opt::ArgStringList &CC1Args) const override;
+  void
+  AddClangSystemIncludeArgs(const llvm::opt::ArgList &DriverArgs,
+                            llvm::opt::ArgStringList &CC1Args) const override;
   void AddClangCXXStdlibIncludeArgs(
       const llvm::opt::ArgList &DriverArgs,
       llvm::opt::ArgStringList &CC1Args) const override;
-  void addClangTargetOptions(const llvm::opt::ArgList &DriverArgs,
-                             llvm::opt::ArgStringList &CC1Args,
-                             BoundArch BA,
-                             Action::OffloadKind DeviceOffloadKind) const override;
+  void
+  addClangTargetOptions(const llvm::opt::ArgList &DriverArgs,
+                        llvm::opt::ArgStringList &CC1Args, BoundArch BA,
+                        Action::OffloadKind DeviceOffloadKind) const override;
   llvm::opt::DerivedArgList *
   TranslateArgs(const llvm::opt::DerivedArgList &Args, BoundArch BA,
                 Action::OffloadKind DeviceOffloadKind) const override;
@@ -60,4 +62,4 @@ public:
 } // namespace tools::avm
 } // namespace clang::driver
 
-#endif
+#endif // LLVM_CLANG_LIB_DRIVER_TOOLCHAINS_AVM_H

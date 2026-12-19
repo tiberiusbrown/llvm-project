@@ -1,7 +1,5 @@
-//===-- AVMInstrInfo.td - AVM MC instruction definitions ---*- tablegen -*-===//
+//===- AVMInstrInfo.td - AVM instruction definitions -------*- tablegen -*-===//
 
-// The current opcode map is introduced in a later change.  These are the
-// already-verified, direct far transfers whose encodings match docs/arch.md.
 def AVMImm24 : Operand<i32>;
 def AVMImm8 : Operand<i32>;
 def AVMImm4 : Operand<i32>;
@@ -100,9 +98,7 @@ class AVMCompactStoreInst<string Asm, bits<4> Family>
   bits<4> CompactFamily = Family;
 }
 
-// FA compact variable shifts are MC-only.  The destination is an explicit
-// tied read/write operand; the count is read-only, including when both
-// operands name the same compact register.
+// The read-only shift count may alias the tied destination.
 class AVMCompactVariableShiftInst<string Asm>
     : AVMInst<Asm, 2, (ins AVMCompactDest:$src1,
                            AVMCompactSource:$count)> {
@@ -110,9 +106,7 @@ class AVMCompactVariableShiftInst<string Asm>
   let Constraints = "$dst = $src1";
 }
 
-// FA compact immediate shifts are MC-only.  The destination is an explicit
-// tied read/write operand; the immediate is an absolute unsigned four-bit
-// count and has no relocation semantics.
+// The shift count is an absolute unsigned four-bit immediate.
 class AVMCompactImmediateShiftInst<string Asm>
     : AVMInst<Asm, 2, (ins AVMCompactDest:$src1, AVMImm4:$count)> {
   let OutOperandList = (outs AVMCompactDest:$dst);
@@ -141,8 +135,8 @@ class AVMF5StoreInst<string Asm>
     : AVMInst<Asm, 2, (ins AVMCompactDataPointer:$addr,
                            AVMLowRegClass:$src)> { let mayStore = 1; }
 
-// F7 compact-pointer postincrement memory is MC-only. The pointer is an
-// explicit tied read/write operand, while load destinations are define-only.
+// Tie the updated pointer to its input and keep the load result in a
+// distinct register.
 class AVMF7LoadInst<string Asm>
     : AVMInst<Asm, 2, (ins AVMCompactDataPointer:$addr_in)> {
   let OutOperandList = (outs AVMGeneralReg:$dst,
@@ -172,14 +166,11 @@ class AVMF7PairUnaryInst<string Asm>
   let Constraints = "$dst = $src";
 }
 
-// Floating-point forms are MC-only.  The binary and unary forms are
-// two-address operations; conversions use the explicit architectural operand
-// order and deliberately have no condition-code operands.
 class AVMMov32Inst<string Asm> : AVMInst<Asm, 2, (ins AVMProgramPair:$src)> {
   let OutOperandList = (outs AVMProgramPair:$dst);
 }
-// Fixed operands are explicit machine uses/defs, so allocation sees partial
-// aliases before physical assignment. MC syntax omits all fixed operands.
+// Fixed operands are explicit uses and defs in MIR so allocation sees partial
+// aliases such as R6 and R6R7. MC lowering omits the fixed operands.
 class AVMFFBinaryInst<string Asm>
     : AVMInst<Asm, 2, (ins Q2Only:$src1, Q3Only:$src2)> {
   let OutOperandList = (outs Q2Only:$dst);
@@ -206,60 +197,45 @@ class AVMF3WideningMultiplyInst<string Asm>
   let Constraints = "$dst = $src1";
 }
 
-// F1 full-register moves use the architectural PAIR48 index. This is an
-// MC-only family: the encoder supplies explicit ISA register indices and no
-// code-generation or scheduling metadata is attached.
+// F1 full-register moves encode the architectural PAIR48 index.
 class AVMFullMoveInst<string Asm>
     : AVMInst<Asm, 2, (ins AVMGeneralReg:$src)> {
   let OutOperandList = (outs AVMGeneralReg:$dst);
 }
 
-// F5 full-register compare is MC-only. Both operands are read-only and the
-// architectural condition-code register is replaced; there is no tied
-// destination or implicit CC use.
+// Full-register compares replace CC.
 class AVMFullCompareInst<string Asm>
     : AVMInst<Asm, 2, (ins AVMGeneralReg:$left, AVMGeneralReg:$right)> {
   let Defs = [CC];
 }
 
-// F2 full-register arithmetic is MC-only.  The first input is tied to the
-// explicit destination so the MC metadata records the two-address read/write
-// operand without introducing any code-generation semantics.
 class AVMFullArithmeticInst<string Asm>
     : AVMInst<Asm, 2, (ins AVMGeneralReg:$src1, AVMGeneralReg:$src2)> {
   let OutOperandList = (outs AVMGeneralReg:$dst);
   let Constraints = "$dst = $src1";
 }
 
-// F9 full-register bitwise operations are MC-only. The explicit destination
-// is tied to its original value, while the source is read-only. These forms
-// intentionally have no implicit condition-code operands.
+// Full-register bitwise operations preserve CC.
 class AVMFullBitwiseInst<string Asm>
     : AVMInst<Asm, 2, (ins AVMGeneralReg:$src1, AVMGeneralReg:$src2)> {
   let OutOperandList = (outs AVMGeneralReg:$dst);
   let Constraints = "$dst = $src1";
 }
 
-// FE MUL16 is MC-only. The destination is an explicit tied read/write
-// operand, the source is read-only, and CC is preserved without an implicit
-// use or definition.
+// MUL16 preserves CC.
 class AVMFullMultiply16Inst<string Asm>
     : AVMInst<Asm, 2, (ins AVMGeneralReg:$src1, AVMGeneralReg:$src2)> {
   let OutOperandList = (outs AVMGeneralReg:$dst);
   let Constraints = "$dst = $src1";
 }
 
-// EC division and remainder are MC-only. The destination is both the original
-// dividend use and the result definition, while the divisor is read-only.
-// CC is preserved, so it deliberately has no implicit use or definition.
+// Division and remainder overwrite the dividend and preserve CC.
 class AVMFullDivide16Inst<string Asm>
     : AVMInst<Asm, 2, (ins AVMGeneralReg:$src1, AVMGeneralReg:$src2)> {
   let OutOperandList = (outs AVMGeneralReg:$dst);
   let Constraints = "$dst = $src1";
 }
 
-// F1 unary and SP forms are MC-only.  The unary forms are two-address
-// operations; GETSP has an explicit definition and SETSP an explicit use.
 class AVMUnaryFullRegInst<string Asm>
     : AVMInst<Asm, 2, (ins AVMGeneralReg:$src)> {
   let OutOperandList = (outs AVMGeneralReg:$dst);
@@ -283,16 +259,14 @@ class AVMF6TestFullRegInst<string Asm>
     : AVMInst<Asm, 2, (ins AVMGeneralReg:$reg)> {
   let Defs = [CC];
 }
-// F8 condition materialization is MC-only.  The destination is a complete
-// define-only register, and CC is an implicit read that remains preserved.
+// Condition materialization reads CC and overwrites the entire destination.
 class AVMCSetInst<string Asm> : AVMInst<Asm, 2> {
   let OutOperandList = (outs AVMGeneralReg:$dst);
   let Uses = [CC];
 }
 
-// FB-FD conditional moves are MC-only. The destination is a tied read/write
-// operand because the false path preserves its original value; the source is
-// read-only and CC is implicitly read and preserved.
+// A conditional move reads CC and keeps the old destination when the
+// condition is false.
 class AVMConditionalMoveInst<string Asm>
     : AVMInst<Asm, 2, (ins AVMGeneralReg:$src1, AVMGeneralReg:$src2)> {
   let OutOperandList = (outs AVMGeneralReg:$dst);
@@ -312,8 +286,8 @@ class AVMGetSPInst<string Asm>
 class AVMSetSPInst<string Asm>
     : AVMInst<Asm, 2, (ins AVMGeneralReg:$src)> { let Defs = [SP]; }
 
-// Stack-register operations are MC-only and encode the explicit architectural
-// register number in the low three bits of their one-byte opcode.
+// Push and pop encode the architectural register number in the low three bits
+// of the opcode. Both read and update SP.
 class AVMStackRegInst<string Asm, bits<8> Family>
     : AVMInst<Asm, 1, (ins AVMStackReg:$reg)> {
   bits<8> StackFamily = Family;
@@ -351,9 +325,8 @@ class AVMCompactCompareIS8Inst<string Asm>
   let Defs = [CC];
 }
 
-// Cold-page operands are MC-only.  The encoder supplies an explicit ISA
-// register index in the secondary byte; these definitions do not imply any
-// code-generation pattern or physical-register enum layout.
+// Cold-page instructions encode the architectural register index in the
+// secondary byte.
 class AVMColdRegImm8Inst<string Asm>
     : AVMInst<Asm, 3, (ins AVMImm8:$imm)> {
   let OutOperandList = (outs AVMColdReg:$reg);
@@ -409,10 +382,8 @@ class AVMAbsoluteDataStoreInst<string Asm, int Size = 4>
   let mayStore = 1;
 }
 
-// Program-space load forms are used by both MC and codegen pseudo expansion.
-// Their memory operands are canonical program-pointer pairs parsed as a
-// separate address register; the encoder supplies the PSPEC register codes
-// explicitly.
+// Program-space loads take a register pair containing a canonical 24-bit
+// program pointer. The encoder maps the pair to a PSPEC register code.
 class AVMProgramLoadScalarInst<string Asm>
     : AVMInst<Asm, 3, (ins AVMProgramLoadPairReg:$addr)> {
   let OutOperandList = (outs AVMProgramLoadScalarReg:$dst);
@@ -438,8 +409,7 @@ class AVMProgramPostLoadPairInst<string Asm>
   let mayLoad = 1;
 }
 
-// Cold 32-bit forms are MC-only.  Their RRSPEC32 byte is encoded explicitly
-// from the architectural q/r mappings; it is not derived from register enums.
+// The RRSPEC32 byte encodes architectural pair and word register indices.
 class AVMColdPairPairInst<string Asm>
     : AVMInst<Asm, 3, (ins AVMColdPair:$left, AVMColdPair:$right)>;
 class AVMColdPairLoadInst<string Asm>
@@ -452,15 +422,14 @@ class AVMColdPairStoreInst<string Asm>
   let mayStore = 1;
 }
 
-// General-pointer postincrement and displaced forms encode explicit
-// architectural r0-r7 indices, independent of LLVM physical register enums.
+// General-pointer postincrement and displaced forms encode architectural
+// r0-r7 indices.
 def AVMGeneralPointerDataReg
     : RegisterOperand<AVMGeneralReg, "printFullReg">;
 def AVMGeneralPointerAddressReg
     : RegisterOperand<AVMGeneralReg, "printFullReg">;
-// Displaced data-memory forms encode the signed architectural displacement as
-// an unsigned byte biased by 32.  It has no relocation semantics, and these
-// records intentionally have no patterns.
+// Displaced accesses encode an absolute -32 to 223 displacement as an
+// unsigned byte biased by 32.
 class AVMDisplacedDataLoadInst<string Asm>
     : AVMInst<Asm, 3, (ins AVMGeneralPointerAddressReg:$addr,
                            AVMDataDisp8:$disp)> {
@@ -491,8 +460,8 @@ class AVMGeneralPointerPostStoreInst<string Asm>
   let mayStore = 1;
 }
 
-// These direct forms are MC-only.  In particular, no code-generation
-// patterns or scheduling state is attached to the short control instructions.
+// These forms have a fixed displacement width. Code generation uses the
+// RELAX_* pseudos for direct transfers so the linker can choose a width.
 class AVMRel8ControlInst<string Asm> : AVMInst<Asm, 2, (ins AVMSImm8:$rel)>;
 class AVMRel16ControlInst<string Asm> : AVMInst<Asm, 3, (ins AVMImm16:$rel)>;
 class AVMConditionalRel8ControlInst<string Asm>
@@ -510,8 +479,7 @@ class AVMRelaxableTransferPseudo<string Asm, int Bytes>
   let isPseudo = 1;
   let hasNoSchedulingInfo = 1;
 }
-// This assembly-only pseudo is the implementation vehicle for .progptr; it
-// emits data, not an architectural instruction.
+// .progptr emits a three-byte program pointer as data.
 def AVMProgPtr : Operand<i32>;
 class AVMProgPtrPseudo : AVMInst<"", 3, (ins AVMProgPtr:$value)> {
   let isPseudo = 1;
@@ -536,10 +504,8 @@ class AVMCodeGenPseudo<dag Outs, dag Ins, list<dag> Pat = []>
   let hasNoSchedulingInfo = 1;
 }
 
-// Pseudos whose complete effects are represented by their explicit operands,
-// implicit Defs/Uses, and other instruction properties.  Keeping this separate
-// from AVMCodeGenPseudo leaves calls, returns, control flow, and miscellaneous
-// special pseudos conservative by default.
+// Pure pseudos model all register effects through explicit operands and
+// implicit uses and defs. The base class keeps other pseudos conservative.
 class AVMPureCodeGenPseudo<dag Outs, dag Ins, list<dag> Pat = []>
     : AVMCodeGenPseudo<Outs, Ins, Pat> {
   let hasSideEffects = 0;
@@ -547,16 +513,13 @@ class AVMPureCodeGenPseudo<dag Outs, dag Ins, list<dag> Pat = []>
   let mayStore = 0;
 }
 
-// Cheap pure pseudos whose values may be recomputed at a use instead of kept
-// live or spilled.  Rematerializability is intentionally separate from purity:
-// expensive arithmetic and other pure operations should not inherit it.
+// Mark pure pseudos that are cheap enough to recompute at a use.
 class AVMRematCodeGenPseudo<dag Outs, dag Ins, list<dag> Pat = []>
     : AVMPureCodeGenPseudo<Outs, Ins, Pat> {
   let isReMaterializable = 1;
 }
 
-// Memory pseudos have modeled load/store effects and no additional unmodeled
-// side effects.  Derived classes specify mayLoad and/or mayStore as needed.
+// Derived pseudos model their memory effects with mayLoad and mayStore.
 class AVMMemoryCodeGenPseudo<dag Outs, dag Ins, list<dag> Pat = []>
     : AVMCodeGenPseudo<Outs, Ins, Pat> {
   let hasSideEffects = 0;
@@ -739,9 +702,9 @@ def FTOS32_PSEUDO : AVMPureCodeGenPseudo<(outs Q2Only:$dst), (ins Q2Only:$src)> 
 def FTOU32_PSEUDO : AVMPureCodeGenPseudo<(outs Q2Only:$dst), (ins Q2Only:$src)> { let Constraints = "$dst = $src"; }
 def FCMP_PSEUDO : AVMPureCodeGenPseudo<(outs R6Only:$dst), (ins Q2Only:$left, Q3Only:$right)>;
 
-// Typed semantic system-service pseudos.  AVMMCInstLower maps these to the
-// corresponding SYS encoding only after physical allocation.  Memory pseudos
-// intentionally carry only their precise load/store effects and are not calls.
+// Service pseudos carry typed register operands and modeled memory effects in
+// MIR. Once the operands are in their ABI registers, MC lowering emits SYS
+// with the service number.
 class AVMSystemServicePseudo<dag Outs, dag Ins>
     : AVMCodeGenPseudo<Outs, Ins> {
   let Size = 2;
@@ -900,9 +863,8 @@ def SYS_MEMCPY_P_PSEUDO
   let mayStore = 1;
 }
 
-// Keep constant setup out of register allocation. The register mask models
-// service scratch registers; this is a memory operation, not a function call.
-// Expand the address and length directly into physical registers after RA.
+// Materialize the constant source and length in service registers after
+// allocation. Before expansion, the register mask models those clobbers.
 def CONST_COPY_P_PSEUDO
     : AVMCodeGenPseudo<(outs),
                        (ins R4Only:$dst, i32imm:$source, i16imm:$size,
@@ -1464,9 +1426,8 @@ def FTOS32 : AVMFFFixedInst<"ftos32", (outs Q2Only:$dst), (ins Q2Only:$src)> { l
 def FTOU32 : AVMFFFixedInst<"ftou32", (outs Q2Only:$dst), (ins Q2Only:$src)> { let Constraints = "$dst = $src"; }
 def FCMP : AVMFFFixedInst<"fcmp", (outs R6Only:$dst), (ins Q2Only:$left, Q3Only:$right)>;
 
-// The MC view has no encoded operands. Implicit physical uses/defs let
-// scheduling and analysis tools model the fixed ABI, including partial aliases.
-// Machine instructions retain explicit singleton operands through allocation.
+// MC lowering uses these operandless encodings for fixed-register operations.
+// Their register effects remain in the MC descriptors as implicit uses and defs.
 class AVMFFMCInst<string Asm, list<Register> Inputs, list<Register> Outputs>
     : AVMInst<Asm, 2> {
   let Uses = Inputs;
@@ -1672,8 +1633,9 @@ def RET : AVMOperandlessInst<"ret"> {
 }
 def PROGPTR : AVMProgPtrPseudo;
 
-// These are assembly-only pseudos.  The MC code emitter expands each to its
-// maximal encoding and emits the R_AVM_RELAX marker alongside R_AVM_FAR24.
+// Direct transfers from assembly and code generation start in their largest
+// encoding. The MC emitter emits R_AVM_RELAX alongside R_AVM_FAR24 so the
+// linker can select a smaller encoding.
 def RELAX_JMP : AVMRelaxableTransferPseudo<"jmp $target", 4> {
   let isBranch = 1;
   let isTerminator = 1;

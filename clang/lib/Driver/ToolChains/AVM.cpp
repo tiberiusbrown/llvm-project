@@ -1,4 +1,5 @@
-//===--- AVM.cpp - AVM SDK toolchain ---------------------------------------===//
+//===- AVM.cpp - AVM SDK toolchain ----------------------------------------===//
+
 #include "AVM.h"
 #include "clang/Driver/CommonArgs.h"
 #include "clang/Driver/Compilation.h"
@@ -76,7 +77,9 @@ DerivedArgList *AVM::TranslateArgs(const DerivedArgList &Args, BoundArch,
                                    Action::OffloadKind) const {
   auto *DAL = new DerivedArgList(Args.getBaseArgs());
   const OptTable &Opts = getDriver().getOpts();
-  auto Add = [&](options::ID ID) { DAL->AddFlagArg(nullptr, Opts.getOption(ID)); };
+  auto Add = [&](options::ID ID) {
+    DAL->AddFlagArg(nullptr, Opts.getOption(ID));
+  };
 
   // Put defaults first so explicit command-line options take precedence.
   Add(options::OPT_ffreestanding);
@@ -102,8 +105,7 @@ Tool *AVM::buildLinker() const { return new tools::avm::Linker(*this); }
 void tools::avm::Linker::ConstructJob(Compilation &C, const JobAction &JA,
                                       const InputInfo &Output,
                                       const InputInfoList &Inputs,
-                                      const ArgList &Args,
-                                      const char *) const {
+                                      const ArgList &Args, const char *) const {
   const ToolChain &TC = getToolChain();
   ArgStringList CmdArgs;
   CmdArgs.push_back("-flavor");
@@ -114,7 +116,8 @@ void tools::avm::Linker::ConstructJob(Compilation &C, const JobAction &JA,
   CmdArgs.push_back("-o");
   CmdArgs.push_back(Output.getFilename());
 
-  StringRef Startup = Args.getLastArgValue(options::OPT_avm_startup_EQ, "crt0.o");
+  StringRef Startup =
+      Args.getLastArgValue(options::OPT_avm_startup_EQ, "crt0.o");
   if (!Args.hasArg(options::OPT_nostdlib, options::OPT_nostartfiles) &&
       Startup != "none") {
     const bool NativeCRT = Startup == "crt0.o" || Startup == "crt0_test.o" ||
@@ -147,9 +150,10 @@ void tools::avm::Linker::ConstructJob(Compilation &C, const JobAction &JA,
     CmdArgs.push_back("-lavm-builtins");
   }
 
-  C.addCommand(std::make_unique<Command>(
-      JA, *this, ResponseFileSupport::AtFileCurCP(),
-      Args.MakeArgString(TC.GetProgramPath("avm-ld")), CmdArgs, Inputs, Output));
+  C.addCommand(
+      std::make_unique<Command>(JA, *this, ResponseFileSupport::AtFileCurCP(),
+                                Args.MakeArgString(TC.GetProgramPath("avm-ld")),
+                                CmdArgs, Inputs, Output));
 
   if (Args.hasArg(options::OPT_avm_no_image))
     return;
@@ -166,6 +170,6 @@ void tools::avm::Linker::ConstructJob(Compilation &C, const JobAction &JA,
   ImageArgs.push_back(Args.MakeArgString(Image));
   C.addCommand(std::make_unique<Command>(
       JA, *this, ResponseFileSupport::AtFileCurCP(),
-      Args.MakeArgString(TC.GetProgramPath("avm-image")), ImageArgs,
-      Inputs, Output));
+      Args.MakeArgString(TC.GetProgramPath("avm-image")), ImageArgs, Inputs,
+      Output));
 }

@@ -1,3 +1,5 @@
+//===- AVMAsmBackend.cpp - AVM assembler fixups and ELF relocations -------===//
+
 #include "AVMFixupKinds.h"
 #include "AVMMCExpr.h"
 #include "AVMMCTargetDesc.h"
@@ -48,13 +50,13 @@ public:
       : MCELFObjectTargetWriter(false, OSABI, ELF::EM_AVM,
                                 /*HasRelocationAddend=*/true) {}
 
-  unsigned getRelocType(const MCFixup &Fixup, const MCValue &Target, bool) const override {
+  unsigned getRelocType(const MCFixup &Fixup, const MCValue &Target,
+                        bool) const override {
     if (Fixup.getKind() == FK_Data_1 || Fixup.getKind() == FK_Data_2)
       return getNarrowDataReloc(Fixup.getKind(), Target);
     if (Fixup.getKind() == FK_Data_3)
       return ELF::R_AVM_DEBUG24;
-    if (Fixup.getKind() == FK_Data_4 ||
-        Fixup.getKind() == FK_SecRel_4)
+    if (Fixup.getKind() == FK_Data_4 || Fixup.getKind() == FK_SecRel_4)
       return ELF::R_AVM_32;
     switch (Fixup.getKind()) {
     case AVM::fixup_avm_pcrel8:
@@ -119,23 +121,19 @@ public:
       getContext().reportError(Fixup.getLoc(), Message);
     };
     const MCFixupKind Kind = Fixup.getKind();
-    // Logical program addresses are assigned after MC writes its input object.
-    if (IsResolved && Kind == AVM::fixup_avm_far24)
+    // The linker assigns logical program addresses and consumes relaxation
+    // markers.
+    if (Kind == AVM::fixup_avm_far24 || Kind == AVM::fixup_avm_relax)
       IsResolved = false;
-    // Link-time relaxation can remove bytes between a symbolic branch and
-    // its target, even if MC already knows the distance within this section.
-    if (IsResolved && (Fixup.getKind() == AVM::fixup_avm_pcrel8 ||
-                       Fixup.getKind() == AVM::fixup_avm_pcrel16 ||
-                       Fixup.getKind() == AVM::fixup_avm_data16 ||
-                       Fixup.getKind() == AVM::fixup_avm_relax_data16 ||
-                       Fixup.getKind() == AVM::fixup_avm_prog24 ||
-                       Fixup.getKind() == AVM::fixup_avm_prog_lo16 ||
-                       Fixup.getKind() == AVM::fixup_avm_prog_hi8 ||
-                       Fixup.getKind() == FK_Data_1 || Fixup.getKind() == FK_Data_2 ||
-                       Fixup.getKind() == FK_Data_3 || Fixup.getKind() == FK_Data_4 ||
-                       Fixup.getKind() == FK_SecRel_4) && !Target.isAbsolute())
-      IsResolved = false;
-    if (IsResolved && Kind == AVM::fixup_avm_relax)
+    // Relaxation can change symbol addresses and branch distances, including
+    // distances MC already knows within a section.
+    if (IsResolved && !Target.isAbsolute() &&
+        (Kind == AVM::fixup_avm_pcrel8 || Kind == AVM::fixup_avm_pcrel16 ||
+         Kind == AVM::fixup_avm_data16 || Kind == AVM::fixup_avm_relax_data16 ||
+         Kind == AVM::fixup_avm_prog24 || Kind == AVM::fixup_avm_prog_lo16 ||
+         Kind == AVM::fixup_avm_prog_hi8 || Kind == FK_Data_1 ||
+         Kind == FK_Data_2 || Kind == FK_Data_3 || Kind == FK_Data_4 ||
+         Kind == FK_SecRel_4))
       IsResolved = false;
     if (!IsResolved) {
       if ((Kind == FK_Data_1 || Kind == FK_Data_2) &&
@@ -149,8 +147,8 @@ public:
 
     switch (Kind) {
     case AVM::fixup_avm_pcrel8: {
-      // MC's PC-relative value is based on the operand byte at P + 1;
-      // AVM rel8 is defined from the two-byte instruction's next PC.
+      // MC measures from the start of the displacement field. AVM measures
+      // from the next instruction, one byte later.
       int64_t Signed = static_cast<int64_t>(Value) - 1;
       if (!isInt<8>(Signed))
         Error("AVM relative displacement is out of signed 8-bit range");
@@ -158,8 +156,8 @@ public:
       return;
     }
     case AVM::fixup_avm_pcrel16: {
-      // MC's PC-relative value is based on the rel16 field at P + 1;
-      // AVM rel16 is defined from this three-byte instruction's next PC.
+      // MC measures from the start of the displacement field. AVM measures
+      // from the next instruction, two bytes later.
       int64_t Signed = static_cast<int64_t>(Value) - 2;
       if (!isInt<16>(Signed))
         Error("AVM relative displacement is out of signed 16-bit range");
@@ -175,6 +173,8 @@ public:
       Data[2] = static_cast<uint8_t>(Value >> 16);
       return;
     case AVM::fixup_avm_relax_data16:
+      // The relaxable fixup points to the prefix byte. The address follows
+      // the prefix and secondary opcode.
       Data += 2;
       [[fallthrough]];
     case AVM::fixup_avm_data16:
@@ -184,12 +184,18 @@ public:
       Data[1] = static_cast<uint8_t>(Value >> 8);
       return;
     case AVM::fixup_avm_prog24:
-      if (!isUInt<24>(Value)) Error("AVM program address is out of 24-bit range");
-      Data[0] = static_cast<uint8_t>(Value); Data[1] = static_cast<uint8_t>(Value >> 8);
-      Data[2] = static_cast<uint8_t>(Value >> 16); return;
+      if (!isUInt<24>(Value))
+        Error("AVM program address is out of 24-bit range");
+      Data[0] = static_cast<uint8_t>(Value);
+      Data[1] = static_cast<uint8_t>(Value >> 8);
+      Data[2] = static_cast<uint8_t>(Value >> 16);
+      return;
     case AVM::fixup_avm_prog_lo16:
-      if (!isUInt<24>(Value)) Error("AVM program address is out of 24-bit range");
-      Data[0] = static_cast<uint8_t>(Value); Data[1] = static_cast<uint8_t>(Value >> 8); return;
+      if (!isUInt<24>(Value))
+        Error("AVM program address is out of 24-bit range");
+      Data[0] = static_cast<uint8_t>(Value);
+      Data[1] = static_cast<uint8_t>(Value >> 8);
+      return;
     case AVM::fixup_avm_prog_hi8:
       // The absolute %hi8 expression has already extracted the high byte.
       Data[0] = static_cast<uint8_t>(Value);
@@ -243,8 +249,9 @@ public:
         const uint32_t Addend =
             encodeAlignment(SectionAlign, 1, SectionAlign.value() - 1);
         const auto *Expr = MCConstantExpr::create(Addend, Ctx);
-        (*Section.begin()).insertRelocFixups({MCFixup::create(
-            0, Expr, FirstLiteralRelocationKind + ELF::R_AVM_ALIGN)});
+        (*Section.begin())
+            .insertRelocFixups({MCFixup::create(
+                0, Expr, FirstLiteralRelocationKind + ELF::R_AVM_ALIGN)});
       }
 
       bool CanShrink = false;
@@ -313,7 +320,7 @@ public:
 
   bool writeNopData(raw_ostream &OS, uint64_t Count,
                     const MCSubtargetInfo *) const override {
-    // There is no retained NOP encoding before the opcode-map implementation.
+    // Each zero byte encodes NOP (MOV r4, r4).
     OS.write_zeros(Count);
     return true;
   }

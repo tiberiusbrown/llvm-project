@@ -1,5 +1,4 @@
-//===- AVMStack.cpp - Post-codegen AVM stack analysis
-//----------------------===//
+//===- AVMStack.cpp - AVM link-time stack analysis ------------------------===//
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
@@ -117,7 +116,8 @@ class Analysis {
         group = from;
         ++registrations[from];
       } else if (from != group) {
-        Err(ctx) << &sec << ": AVM destructor candidate without registration header";
+        Err(ctx) << &sec
+                 << ": AVM destructor candidate without registration header";
       } else if (kind == 0) {
         Address to = reloc.lookup(pos + 3);
         if (to.first)
@@ -222,10 +222,12 @@ class Analysis {
     for (uint64_t pos = 0; pos < bytes.size();
          pos += AVM::StackCallRecordSize) {
       unsigned flags = bytes[pos + 8];
-      unsigned contract = flags & (AVM::StackCallInitArray | AVM::StackCallFiniArray |
-                                   AVM::StackCallLocalDtors | AVM::StackCallGuardedWeak);
+      unsigned contract =
+          flags & (AVM::StackCallInitArray | AVM::StackCallFiniArray |
+                   AVM::StackCallLocalDtors | AVM::StackCallGuardedWeak);
       if ((contract && (contract & (contract - 1))) ||
-          (contract && (flags & (AVM::StackCallIncomplete | AVM::StackCallFunction))) ||
+          (contract &&
+           (flags & (AVM::StackCallIncomplete | AVM::StackCallFunction))) ||
           (contract && contract != AVM::StackCallGuardedWeak &&
            !(flags & AVM::StackCallIndirect)) ||
           (contract == AVM::StackCallGuardedWeak &&
@@ -262,16 +264,16 @@ class Analysis {
       uint64_t args = support::endian::read16le(bytes.data() + pos + 6);
       bool tail = flags & AVM::StackCallTail;
       if (contract && contract != AVM::StackCallGuardedWeak) {
-        Targets &targets = contract == AVM::StackCallInitArray ? initTargets
+        Targets &targets = contract == AVM::StackCallInitArray   ? initTargets
                            : contract == AVM::StackCallFiniArray ? finiTargets
-                                                               : localTargets;
+                                                                 : localTargets;
         for (Address a : targets.values) {
           unsigned to = node(a);
           nodes[from].edges.push_back({to, args, tail});
         }
         if (!targets.complete)
-          nodes[from].edges.push_back({None, args, tail, false, true,
-                                      AVM::StackGapPointerFlow});
+          nodes[from].edges.push_back(
+              {None, args, tail, false, true, AVM::StackGapPointerFlow});
         continue;
       }
       unsigned to = callee.first && !(flags & AVM::StackCallIndirect)
@@ -513,13 +515,14 @@ class Analysis {
         if (e.target == None) {
           StringRef reason = !e.indirect ? "unavailable direct call target"
                              : e.reason == AVM::StackGapIterationLimit
-                                 ? "unresolved indirect call target (pointer analysis iteration limit exceeded)"
+                                 ? "unresolved indirect call target (pointer "
+                                   "analysis iteration limit exceeded)"
                              : e.reason == AVM::StackGapPointerFlow
-                                 ? "unresolved indirect call target (unsupported or unknown pointer flow)"
+                                 ? "unresolved indirect call target "
+                                   "(unsupported or unknown pointer flow)"
                                  : "unresolved indirect call target";
           report(id, reason, i);
-        }
-        else if (e.cut)
+        } else if (e.cut)
           report(id, "recursive call continuation", i);
       }
     }
@@ -550,11 +553,13 @@ public:
     // Explicit scripts/overridden bounds require a later layout-aware proof.
     auto standardBounds = [&](StringRef Start, StringRef End) {
       Symbol *A = ctx.symtab->find(Start), *B = ctx.symtab->find(End);
-      return !ctx.script->hasSectionsCommand &&
-             (!A || A->isUndefined()) && (!B || B->isUndefined());
+      return !ctx.script->hasSectionsCommand && (!A || A->isUndefined()) &&
+             (!B || B->isUndefined());
     };
-    initTargets.complete = standardBounds("__init_array_start", "__init_array_end");
-    finiTargets.complete = standardBounds("__fini_array_start", "__fini_array_end");
+    initTargets.complete =
+        standardBounds("__init_array_start", "__init_array_end");
+    finiTargets.complete =
+        standardBounds("__fini_array_start", "__fini_array_end");
     for (InputSectionBase *sec : ctx.inputSections) {
       if (!sec->isLive())
         continue;
@@ -576,7 +581,8 @@ public:
       if (sec->isLive() && sec->name == ".avm.stackcalls")
         readCalls(*sec);
     DenseSet<Address> registrationFunctions;
-    for (StringRef name : {StringRef("__avm_register_local_dtor"), StringRef("atexit")})
+    for (StringRef name :
+         {StringRef("__avm_register_local_dtor"), StringRef("atexit")})
       if (Symbol *sym = ctx.symtab->find(name)) {
         Address a = address(*sym);
         if (a.first)

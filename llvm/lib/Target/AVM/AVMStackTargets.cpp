@@ -1,4 +1,4 @@
-//===-- AVMStackTargets.cpp - Conservative stack call targets --------------===//
+//===- AVMStackTargets.cpp - Conservative call targets --------------------===//
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
@@ -6,16 +6,16 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/Analysis/SimplifyQuery.h"
 #include "llvm/Analysis/ValueLatticeUtils.h"
 #include "llvm/Analysis/ValueTracking.h"
-#include "llvm/Analysis/SimplifyQuery.h"
-#include "llvm/IR/ConstantRange.h"
 #include "llvm/BinaryFormat/AVM.h"
+#include "llvm/IR/ConstantRange.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/GlobalAlias.h"
-#include "llvm/IR/InstIterator.h"
 #include "llvm/IR/InlineAsm.h"
+#include "llvm/IR/InstIterator.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/MDBuilder.h"
 #include "llvm/IR/Module.h"
@@ -187,7 +187,8 @@ class PointerAnalysis {
     }
     if (auto *A = dyn_cast<GlobalAlias>(V))
       return A->getAliasee() ? value(A->getAliasee()) : Pointers::unknown();
-    if (isa<ConstantPointerNull>(V) || isa<UndefValue>(V) || isa<PoisonValue>(V))
+    if (isa<ConstantPointerNull>(V) || isa<UndefValue>(V) ||
+        isa<PoisonValue>(V))
       return {}; // Calling null, undef, or poison is undefined behavior.
     if (auto *C = dyn_cast<ConstantExpr>(V)) {
       if (auto *G = dyn_cast<GEPOperator>(C))
@@ -220,8 +221,8 @@ class PointerAnalysis {
     if (T->isPointerTy()) {
       // Initialize directly, before an on-demand load can conservatively
       // classify an unrecognized representation as unknown.
-      Memory[{Object, int64_t(Offset)}] =
-          {value(C), DL.getTypeStoreSize(T).getFixedValue()};
+      Memory[{Object, int64_t(Offset)}] = {
+          value(C), DL.getTypeStoreSize(T).getFixedValue()};
       if (Escaped.contains(Object) &&
           !cast<GlobalVariable>(Object)->isConstant())
         Memory[{Object, int64_t(Offset)}].Value = Pointers::unknown();
@@ -280,7 +281,8 @@ class PointerAnalysis {
         if (Index->getType()->getIntegerBitWidth() > Bits ||
             Scale.srem(APInt(Bits, Size)) != 0)
           return false;
-        ConstantRange Range = computeConstantRange(Index, true, SimplifyQuery(DL));
+        ConstantRange Range =
+            computeConstantRange(Index, true, SimplifyQuery(DL));
         APInt Lo = Range.getSignedMin().sextOrTrunc(Bits).sext(128);
         APInt Hi = Range.getSignedMax().sextOrTrunc(Bits).sext(128);
         APInt Factor = Scale.sext(128);
@@ -433,7 +435,8 @@ class PointerAnalysis {
           escape(*P);
       }
       for (auto &[Other, C] : Memory)
-        if (Other.first == L.first && overlaps(L.second, Size, Other.second, C.Size) &&
+        if (Other.first == L.first &&
+            overlaps(L.second, Size, Other.second, C.Size) &&
             (!P || L.second != Other.second || Size != C.Size))
           Changed |= C.Value.merge(Pointers::unknown());
     }
@@ -468,7 +471,8 @@ class PointerAnalysis {
           continue;
         }
         // Both directions matter: a destination load can expose a previously
-        // unseen source cell, while a source initializer can expose a dest cell.
+        // unseen source cell, while a source initializer can expose a dest
+        // cell.
         for (auto [L, Width] : Cells) {
           bool FromSource = L.first == S.first;
           if (!FromSource && L.first != D.first)
@@ -504,7 +508,8 @@ class PointerAnalysis {
     if (auto *II = dyn_cast<IntrinsicInst>(&CB)) {
       if (II->getIntrinsicID() == Intrinsic::lifetime_start ||
           II->getIntrinsicID() == Intrinsic::lifetime_end ||
-          II->getIntrinsicID() == Intrinsic::assume || isa<DbgInfoIntrinsic>(II))
+          II->getIntrinsicID() == Intrinsic::assume ||
+          isa<DbgInfoIntrinsic>(II))
         return;
     }
     Pointers Callees = value(CB.getCalledOperand());
@@ -570,10 +575,12 @@ class PointerAnalysis {
         if (S->isVolatile() || S->isAtomic())
           P.merge(Pointers::unknown());
       }
-      write(Address, IsPointer ? &P : nullptr,
-            DL.getTypeStoreSize(S->getValueOperand()->getType()).getFixedValue());
+      write(
+          Address, IsPointer ? &P : nullptr,
+          DL.getTypeStoreSize(S->getValueOperand()->getType()).getFixedValue());
     } else if (auto *R = dyn_cast<ReturnInst>(&I)) {
-      if (R->getReturnValue() && R->getReturnValue()->getType()->isPointerTy()) {
+      if (R->getReturnValue() &&
+          R->getReturnValue()->getType()->isPointerTy()) {
         Pointers P = value(R->getReturnValue());
         Changed |= Returns[R->getFunction()].merge(P);
         if (!R->getFunction()->hasLocalLinkage())
@@ -782,8 +789,8 @@ public:
     }
     LLVMContext &C = M.getContext();
     auto number = [&](unsigned N) {
-      return MDNode::get(C, ConstantAsMetadata::get(
-                                ConstantInt::get(Type::getInt32Ty(C), N)));
+      return MDNode::get(
+          C, ConstantAsMetadata::get(ConstantInt::get(Type::getInt32Ty(C), N)));
     };
     for (Function &F : M) {
       if (F.isDeclaration())
@@ -794,7 +801,8 @@ public:
         auto *CB = dyn_cast<CallBase>(&I);
         if (!CB)
           continue;
-        auto *Direct = dyn_cast<Function>(CB->getCalledOperand()->stripPointerCastsAndAliases());
+        auto *Direct = dyn_cast<Function>(
+            CB->getCalledOperand()->stripPointerCastsAndAliases());
         if (Direct && Direct->hasExternalWeakLinkage() &&
             !CB->getMetadata("avm.stack.dispatch")) {
           // Only a proven non-null control-flow edge permits skipping a weak
@@ -809,12 +817,14 @@ public:
             Value *L = Cmp->getOperand(0), *R = Cmp->getOperand(1);
             if (isa<ConstantPointerNull>(L))
               std::swap(L, R);
-            if (L->stripPointerCasts() != Direct || !isa<ConstantPointerNull>(R))
+            if (L->stripPointerCasts() != Direct ||
+                !isa<ConstantPointerNull>(R))
               continue;
             unsigned NonNull = Cmp->getPredicate() == ICmpInst::ICMP_NE ? 0 : 1;
             if (DT.dominates(BasicBlockEdge(&B, Br->getSuccessor(NonNull)),
                              CB->getParent())) {
-              CB->setMetadata("avm.stack.dispatch", number(AVM::StackCallGuardedWeak));
+              CB->setMetadata("avm.stack.dispatch",
+                              number(AVM::StackCallGuardedWeak));
               break;
             }
           }
@@ -832,7 +842,8 @@ public:
                            : Pointers::unknown();
           SmallVector<Metadata *, 4> Set;
           if (P.Unknown || !P.Locations.empty())
-            Set.push_back(ConstantAsMetadata::get(ConstantInt::get(Type::getInt32Ty(C), 1)));
+            Set.push_back(ConstantAsMetadata::get(
+                ConstantInt::get(Type::getInt32Ty(C), 1)));
           else {
             llvm::sort(P.Functions, [](Function *A, Function *B) {
               return A->getName() < B->getName();
@@ -846,11 +857,13 @@ public:
             CB->getMetadata("avm.stack.dispatch"))
           continue;
         Pointers P = Analysis->targets(CB->getCalledOperand());
-        if (Converged && !P.Unknown && P.Locations.empty() && !P.Functions.empty()) {
+        if (Converged && !P.Unknown && P.Locations.empty() &&
+            !P.Functions.empty()) {
           llvm::sort(P.Functions, [](Function *A, Function *B) {
             return A->getName() < B->getName();
           });
-          CB->setMetadata(LLVMContext::MD_callees, MDBuilder(C).createCallees(P.Functions));
+          CB->setMetadata(LLVMContext::MD_callees,
+                          MDBuilder(C).createCallees(P.Functions));
         } else {
           CB->setMetadata("avm.stack.gap",
                           number(!Converged ? AVM::StackGapIterationLimit
@@ -858,7 +871,8 @@ public:
         }
       }
       F.setMetadata("avm.stack.registrations",
-                    Registrations.empty() ? nullptr : MDNode::get(C, Registrations));
+                    Registrations.empty() ? nullptr
+                                          : MDNode::get(C, Registrations));
     }
     return true;
   }

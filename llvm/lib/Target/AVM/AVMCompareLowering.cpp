@@ -1,4 +1,4 @@
-//===-- AVMCompareLowering.cpp - AVM comparisons and selects --------------===//
+//===- AVMCompareLowering.cpp - AVM comparisons and selects ---------------===//
 
 #include "AVMISelLowering.h"
 #include "AVMISelLoweringUtils.h"

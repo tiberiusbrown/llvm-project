@@ -1,4 +1,4 @@
-//===-- AVMLatePeephole.cpp - Physical-register AVM cleanups ------------===//
+//===- AVMLatePeephole.cpp - Physical-register AVM cleanups ---------------===//
 
 #include "AVMLatePeephole.h"
 #include "AVM.h"
@@ -75,10 +75,8 @@ static void recomputeCanonicalLiveIns(MachineFunction &MF,
 static bool sameStackOffset(const MachineInstr &Store,
                             const MachineInstr &Other, bool IsLoad) {
   unsigned OtherOffset = IsLoad ? 1 : 0;
-  return Store.getOperand(0).isImm() &&
-         Other.getOperand(OtherOffset).isImm() &&
-         Store.getOperand(0).getImm() ==
-             Other.getOperand(OtherOffset).getImm();
+  return Store.getOperand(0).isImm() && Other.getOperand(OtherOffset).isImm() &&
+         Store.getOperand(0).getImm() == Other.getOperand(OtherOffset).getImm();
 }
 
 static bool removeRedundantStackReloads(MachineBasicBlock &MBB,
@@ -118,8 +116,9 @@ static bool removeRedundantStackReloads(MachineBasicBlock &MBB,
       MBB.erase(Store);
     else
       // The reload no longer defines the register used by later instructions.
-      // Keep the saved value for other readers, but extend its register lifetime
-      // past the store if register allocation marked that use as a kill.
+      // Keep the saved value for other readers, but extend its register
+      // lifetime past the store if register allocation marked that use as a
+      // kill.
       Store->getOperand(1).setIsKill(false);
     Changed = true;
   }
@@ -250,8 +249,8 @@ static bool materializePairConstantsInUpperRegisters(MachineBasicBlock &MBB,
         break;
       case AVM::SUB_RR:
       case AVM::XOR_RR:
-        Valid = Def.getNumOperands() == 3 &&
-                Def.getOperand(1).isReg() && Def.getOperand(2).isReg() &&
+        Valid = Def.getNumOperands() == 3 && Def.getOperand(1).isReg() &&
+                Def.getOperand(2).isReg() &&
                 Def.getOperand(1).getReg() == Word &&
                 Def.getOperand(2).getReg() == Word;
         Opcodes[I] = Def.getOpcode() == AVM::SUB_RR ? AVM::SUB : AVM::XOR;
@@ -332,11 +331,10 @@ static bool removeCopiesFromSinglePredecessors(MachineBasicBlock &MBB,
           Clobbered = true;
           break;
         }
-        if (isPlainPhysicalCopy(MI) &&
-            ((MI.getOperand(0).getReg() == Dest &&
-              MI.getOperand(1).getReg() == Source) ||
-             (MI.getOperand(0).getReg() == Source &&
-              MI.getOperand(1).getReg() == Dest))) {
+        if (isPlainPhysicalCopy(MI) && ((MI.getOperand(0).getReg() == Dest &&
+                                         MI.getOperand(1).getReg() == Source) ||
+                                        (MI.getOperand(0).getReg() == Source &&
+                                         MI.getOperand(1).getReg() == Dest))) {
           Proven = true;
           break;
         }
@@ -378,7 +376,7 @@ static bool removeCopiesFromSinglePredecessors(MachineBasicBlock &MBB,
 // sequence costs three full encodings. When a dead upper scratch is available,
 // a multiply by eight computes the same wrapping word in fewer cycles.
 static bool combineColdLeftShifts(MachineBasicBlock &MBB,
-                                   const AVMInstrInfo &TII) {
+                                  const AVMInstrInfo &TII) {
   MachineFunction &MF = *MBB.getParent();
   if (!MF.getProperties().hasProperty(
           MachineFunctionProperties::Property::TracksLiveness))
@@ -395,9 +393,8 @@ static bool combineColdLeftShifts(MachineBasicBlock &MBB,
       continue;
     auto End = First;
     unsigned Count = 0;
-    while (End != MBB.end() && Count != 3 &&
-           End->getOpcode() == AVM::LSL16_1 && !End->isBundled() &&
-           End->getOperand(0).getReg() == Dest &&
+    while (End != MBB.end() && Count != 3 && End->getOpcode() == AVM::LSL16_1 &&
+           !End->isBundled() && End->getOperand(0).getReg() == Dest &&
            End->getOperand(1).getReg() == Dest) {
       ++Count;
       ++End;
@@ -431,8 +428,9 @@ static bool combineColdLeftShifts(MachineBasicBlock &MBB,
 // pays for both the cold load and the full operation. Use a dead upper scratch
 // for the constant and compact operation, retaining the original cold value
 // for any later users. The extra copy costs less than these two encoding gains.
-static bool materializeBitwiseConstantsInUpperRegisters(
-    MachineBasicBlock &MBB, const AVMInstrInfo &TII) {
+static bool
+materializeBitwiseConstantsInUpperRegisters(MachineBasicBlock &MBB,
+                                            const AVMInstrInfo &TII) {
   MachineFunction &MF = *MBB.getParent();
   if (!MF.getProperties().hasProperty(
           MachineFunctionProperties::Property::TracksLiveness))
@@ -445,15 +443,21 @@ static bool materializeBitwiseConstantsInUpperRegisters(
         It->isBundled() || It->getNumOperands() != 2)
       continue;
     auto User = std::next(It);
-    if (User == MBB.end() || User->isBundled() ||
-        User->getNumOperands() != 3)
+    if (User == MBB.end() || User->isBundled() || User->getNumOperands() != 3)
       continue;
     unsigned Compact;
     switch (User->getOpcode()) {
-    case AVM::AND_RR: Compact = AVM::AND; break;
-    case AVM::OR_RR: Compact = AVM::OR; break;
-    case AVM::XOR_RR: Compact = AVM::XOR; break;
-    default: continue;
+    case AVM::AND_RR:
+      Compact = AVM::AND;
+      break;
+    case AVM::OR_RR:
+      Compact = AVM::OR;
+      break;
+    case AVM::XOR_RR:
+      Compact = AVM::XOR;
+      break;
+    default:
+      continue;
     }
     Register Constant = It->getOperand(0).getReg();
     Register Dest = User->getOperand(0).getReg();
@@ -475,8 +479,8 @@ static bool materializeBitwiseConstantsInUpperRegisters(
       }
     if (!Scratch)
       continue;
-    It->setDesc(TII.get(It->getOpcode() == AVM::COLDLDI8 ? AVM::LDI8
-                                                       : AVM::LDI16));
+    It->setDesc(
+        TII.get(It->getOpcode() == AVM::COLDLDI8 ? AVM::LDI8 : AVM::LDI16));
     It->getOperand(0).setReg(Scratch);
     It->getOperand(0).setIsDead(false);
     BuildMI(MBB, User, It->getDebugLoc(), TII.get(AVM::MOV_RR), Constant)
@@ -497,7 +501,7 @@ static bool isWordCompare(const MachineInstr &MI) {
 // Forward that use after allocation, accounting for a slower compare when its
 // donor is a lower register. No register assignment or spill decision changes.
 static bool forwardCompareCopies(MachineBasicBlock &MBB,
-                                  const AVMInstrInfo &TII) {
+                                 const AVMInstrInfo &TII) {
   const auto &TRI = TII.getRegisterInfo();
   LivePhysRegs Live(TRI);
   Live.addLiveOuts(MBB);
@@ -516,9 +520,9 @@ static bool forwardCompareCopies(MachineBasicBlock &MBB,
           if (!Copy->isDebugInstr())
             break;
         }
-        if (Copy == MI.getIterator() ||
-            Copy->isBundled() ||
-            (Copy->getOpcode() != AVM::MOV && Copy->getOpcode() != AVM::MOV_RR) ||
+        if (Copy == MI.getIterator() || Copy->isBundled() ||
+            (Copy->getOpcode() != AVM::MOV &&
+             Copy->getOpcode() != AVM::MOV_RR) ||
             Copy->getOperand(1).isUndef())
           break;
         Register D = Copy->getOperand(0).getReg();
@@ -597,7 +601,8 @@ static bool reuseBooleanCompareFlags(MachineBasicBlock &MBB,
       if (Set->isMetaInstruction())
         continue;
       if (Set->isCall() || Set->isInlineAsm() ||
-          Set->hasUnmodeledSideEffects() || Set->modifiesRegister(AVM::CC, &TRI))
+          Set->hasUnmodeledSideEffects() ||
+          Set->modifiesRegister(AVM::CC, &TRI))
         break;
       if (Set->modifiesRegister(Bool, &TRI)) {
         if (Set->getOperand(0).isReg() && Set->getOperand(0).getReg() == Bool)
@@ -680,10 +685,9 @@ static bool reuseReversedCompare(MachineBasicBlock &MBB,
           ++Next;
         if (Next != MBB.end()) {
           unsigned Inverse = reversedCompareCMov(Next->getOpcode());
-          if (Inverse &&
-              (Inverse == Next->getOpcode() ||
-               (Next->getOperand(0).getReg() == LHS &&
-                Next->getOperand(2).getReg() == RHS))) {
+          if (Inverse && (Inverse == Next->getOpcode() ||
+                          (Next->getOperand(0).getReg() == LHS &&
+                           Next->getOperand(2).getReg() == RHS))) {
             Next->setDesc(TII.get(Inverse));
             MBB.erase(Current);
             Changed = true;
@@ -697,8 +701,7 @@ static bool reuseReversedCompare(MachineBasicBlock &MBB,
       continue;
     }
     if (Previous &&
-        (MI.modifiesRegister(AVM::CC, &TRI) ||
-         MI.modifiesRegister(LHS, &TRI) ||
+        (MI.modifiesRegister(AVM::CC, &TRI) || MI.modifiesRegister(LHS, &TRI) ||
          MI.modifiesRegister(RHS, &TRI) || MI.isCall() ||
          MI.hasUnmodeledSideEffects()))
       Previous = nullptr;
@@ -755,16 +758,14 @@ static bool selectByBitOne(MachineBasicBlock &MBB, const AVMInstrInfo &TII) {
 
     DebugLoc DL = Move->getDebugLoc();
     BuildMI(MBB, Move, DL, TII.get(AVM::LDI8), Dest).addImm(2);
-    BuildMI(MBB, Move, DL,
-            TII.get(AVM::UpperGPR16RegClass.contains(Src) ? AVM::AND
-                                                          : AVM::AND_RR),
-            Dest)
+    BuildMI(
+        MBB, Move, DL,
+        TII.get(AVM::UpperGPR16RegClass.contains(Src) ? AVM::AND : AVM::AND_RR),
+        Dest)
         .addReg(Dest)
         .addReg(Src);
     BuildMI(MBB, Move, DL, TII.get(AVM::TST8)).addReg(Dest);
-    BuildMI(MBB, Move, DL, TII.get(AVM::XOR), Dest)
-        .addReg(Dest)
-        .addReg(Dest);
+    BuildMI(MBB, Move, DL, TII.get(AVM::XOR), Dest).addReg(Dest).addReg(Dest);
     BuildMI(MBB, Move, DL, TII.get(AVM::CMOV_NE), Dest)
         .addReg(Dest)
         .addReg(Src);

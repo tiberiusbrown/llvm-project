@@ -1,4 +1,4 @@
-//===-- AVMISelDAGToDAG.cpp - AVM DAG instruction selector ----------------===//
+//===- AVMISelDAGToDAG.cpp - AVM DAG instruction selector -----------------===//
 
 #include "AVMISelDAGToDAG.h"
 #include "AVM.h"
@@ -40,6 +40,8 @@ bool AVMDAGToDAGISel::selectAVMCompare(SDNode *Node) {
     return false;
   }
   SmallVector<SDValue, 2> Ops(Node->op_begin(), Node->op_end());
+  // CMP32 reads all four bytes. Preserve explicit normalization at the
+  // compare even when a program load could ignore the high byte.
   if (Opcode == AVM::CMP32_PSEUDO) {
     for (SDValue &Op : Ops) {
       SDValue Relaxed = stripProgramPointerNormalization(Op);

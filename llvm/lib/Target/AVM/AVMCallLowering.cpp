@@ -1,4 +1,4 @@
-//===-- AVMCallLowering.cpp - AVM calling convention lowering -------------===//
+//===- AVMCallLowering.cpp - AVM calling convention lowering --------------===//
 
 #include "AVMISelLowering.h"
 #include "AVMMachineFunctionInfo.h"
@@ -68,6 +68,9 @@ template <typename ArgT>
 static void analyzeAVMArguments(const SmallVectorImpl<ArgT> &Args,
                                 CCState &State, bool AllStack = false) {
   unsigned UnitCursor = 0;
+  // Allocate each source argument as a unit. A stack assignment closes
+  // the register window for every subsequent argument, including parts
+  // that could otherwise fit in skipped registers.
   bool RegistersClosed = AllStack;
 
   for (unsigned I = 0, E = Args.size(); I != E;) {

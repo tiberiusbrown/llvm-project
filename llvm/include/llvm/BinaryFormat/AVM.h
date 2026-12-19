@@ -1,4 +1,4 @@
-//===- AVM.h - AVM binary format and stack ABI -------------------*- C++ -*-===//
+//===- AVM.h - AVM binary format and stack ABI ------------------*- C++ -*-===//
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
@@ -24,9 +24,7 @@ constexpr bool isPagedSRAMAddress(uint64_t Address) {
   return Address >= 0x0100 && Address < 0x0500;
 }
 
-constexpr uint8_t pagedSRAMPage(uint64_t Address) {
-  return (Address >> 8) - 1;
-}
+constexpr uint8_t pagedSRAMPage(uint64_t Address) { return (Address >> 8) - 1; }
 
 constexpr uint8_t pagedSRAMSecondary(unsigned Kind, unsigned Reg,
                                      uint64_t Address) {
@@ -64,4 +62,4 @@ inline constexpr unsigned StackGapPointerFlow = 1;
 inline constexpr unsigned StackGapIterationLimit = 3;
 } // namespace llvm::AVM
 
-#endif
+#endif // LLVM_BINARYFORMAT_AVM_H

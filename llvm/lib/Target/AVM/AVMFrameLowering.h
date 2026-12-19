@@ -1,4 +1,4 @@
-//===-- AVMFrameLowering.h - AVM frame lowering ---------------*- C++ -*-===//
+//===- AVMFrameLowering.h - AVM frame lowering ------------------*- C++ -*-===//
 
 #ifndef LLVM_LIB_TARGET_AVM_AVMFRAMELOWERING_H
 #define LLVM_LIB_TARGET_AVM_AVMFRAMELOWERING_H
@@ -28,8 +28,9 @@ public:
                                 MachineBasicBlock::iterator MI) const override;
   void processFunctionBeforeFrameFinalized(
       MachineFunction &MF, RegScavenger *RS = nullptr) const override;
-  void orderFrameObjects(const MachineFunction &MF,
-                         SmallVectorImpl<int> &ObjectsToAllocate) const override;
+  void
+  orderFrameObjects(const MachineFunction &MF,
+                    SmallVectorImpl<int> &ObjectsToAllocate) const override;
   bool needsFrameIndexResolution(const MachineFunction &MF) const override;
   bool hasReservedCallFrame(const MachineFunction &) const override {
     return false;
@@ -51,4 +52,4 @@ protected:
 };
 } // namespace llvm
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_AVMFRAMELOWERING_H

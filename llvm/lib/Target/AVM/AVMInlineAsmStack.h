@@ -1,4 +1,4 @@
-//===-- AVMInlineAsmStack.h - Inline assembly stack checks ------*- C++ -*-===//
+//===- AVMInlineAsmStack.h - Inline assembly stack checks -------*- C++ -*-===//
 
 #ifndef LLVM_LIB_TARGET_AVM_AVMINLINEASMSTACK_H
 #define LLVM_LIB_TARGET_AVM_AVMINLINEASMSTACK_H
@@ -16,4 +16,4 @@ bool isAVMInlineAsmStackSafe(StringRef Assembly, const TargetMachine &TM,
                              const MCSubtargetInfo &STI, MCContext &Original);
 } // namespace llvm
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_AVMINLINEASMSTACK_H

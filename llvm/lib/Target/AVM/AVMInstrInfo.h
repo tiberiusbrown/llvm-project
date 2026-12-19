@@ -1,4 +1,4 @@
-//===-- AVMInstrInfo.h - AVM instruction information ----------*- C++ -*-===//
+//===- AVMInstrInfo.h - AVM instruction information -------------*- C++ -*-===//
 
 #ifndef LLVM_LIB_TARGET_AVM_AVMINSTRINFO_H
 #define LLVM_LIB_TARGET_AVM_AVMINSTRINFO_H
@@ -57,10 +57,10 @@ public:
       MachineInstr::MIFlag Flags = MachineInstr::NoFlags) const override;
 
   bool isSubregFoldable() const override { return true; }
-  MachineInstr *foldMemoryOperandImpl(
-      MachineFunction &MF, MachineInstr &MI, ArrayRef<unsigned> Ops,
-      int FrameIndex, MachineInstr *&CopyMI, LiveIntervals *LIS,
-      VirtRegMap *VRM) const override;
+  MachineInstr *foldMemoryOperandImpl(MachineFunction &MF, MachineInstr &MI,
+                                      ArrayRef<unsigned> Ops, int FrameIndex,
+                                      MachineInstr *&CopyMI, LiveIntervals *LIS,
+                                      VirtRegMap *VRM) const override;
 
   bool analyzeBranch(MachineBasicBlock &MBB, MachineBasicBlock *&TBB,
                      MachineBasicBlock *&FBB,
@@ -101,4 +101,4 @@ public:
 };
 } // namespace llvm
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_AVMINSTRINFO_H

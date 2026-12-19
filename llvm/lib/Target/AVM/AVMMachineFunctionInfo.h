@@ -1,4 +1,4 @@
-//===-- AVMMachineFunctionInfo.h - AVM machine function info -*- C++ -*-===//
+//===- AVMMachineFunctionInfo.h - AVM machine function state ----*- C++ -*-===//
 
 #ifndef LLVM_LIB_TARGET_AVM_AVMMACHINEFUNCTIONINFO_H
 #define LLVM_LIB_TARGET_AVM_AVMMACHINEFUNCTIONINFO_H
@@ -34,12 +34,15 @@ public:
   unsigned addStackTargets(const CallBase *CB) {
     const MDNode *Targets =
         CB ? CB->getMetadata(LLVMContext::MD_callees) : nullptr;
-    const MDNode *Dispatch = CB ? CB->getMetadata("avm.stack.dispatch") : nullptr;
+    const MDNode *Dispatch =
+        CB ? CB->getMetadata("avm.stack.dispatch") : nullptr;
     const MDNode *Gap = CB ? CB->getMetadata("avm.stack.gap") : nullptr;
     if (!Targets && !Dispatch && !Gap)
       return 0;
     auto number = [](const MDNode *N) -> unsigned {
-      return N ? mdconst::extract<ConstantInt>(N->getOperand(0).get())->getZExtValue() : 0;
+      return N ? mdconst::extract<ConstantInt>(N->getOperand(0).get())
+                     ->getZExtValue()
+               : 0;
     };
     StackTargets.push_back({Targets, number(Dispatch), number(Gap)});
     return StackTargets.size();
@@ -61,4 +64,4 @@ public:
 };
 } // namespace llvm
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_AVMMACHINEFUNCTIONINFO_H

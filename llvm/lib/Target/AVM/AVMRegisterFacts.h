@@ -1,4 +1,4 @@
-//===-- AVMRegisterFacts.h - Allocated AVM register facts -------*- C++ -*-===//
+//===- AVMRegisterFacts.h - AVM word register facts -------------*- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
@@ -55,4 +55,4 @@ constexpr bool producesZeroExtendedByte(unsigned Opcode) {
 
 } // namespace llvm::AVM
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_AVMREGISTERFACTS_H

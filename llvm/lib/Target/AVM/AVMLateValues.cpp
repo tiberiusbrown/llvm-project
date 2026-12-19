@@ -1,4 +1,4 @@
-//===-- AVMLateValues.cpp - Physical-register and stack values ------------===//
+//===- AVMLateValues.cpp - Physical-register and stack values -------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -390,10 +390,12 @@ void BlockValueCleanup::forwardOperands(MachineInstr &MI) {
     for (unsigned I = 0; I != AVM::NumWordRegs; ++I)
       if (CopyOrder[I] < CopyOrder[Best] && Values[From].equals(Values[I]) &&
           RC->contains(AVM::WordRegs[I]) &&
-          llvm::none_of(MI.operands(), [&](const MachineOperand &Def) {
-            return Def.isReg() && Def.isDef() && Def.isEarlyClobber() &&
-                   TRI.regsOverlap(Def.getReg(), AVM::WordRegs[I]);
-          }))
+          llvm::none_of(
+              MI.operands(),
+              [&](const MachineOperand &Def) {
+                return Def.isReg() && Def.isDef() && Def.isEarlyClobber() &&
+                       TRI.regsOverlap(Def.getReg(), AVM::WordRegs[I]);
+              }))
         Best = I;
     if (Best == From)
       continue;

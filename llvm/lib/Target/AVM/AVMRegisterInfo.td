@@ -1,4 +1,4 @@
-//===-- AVMRegisterInfo.td - AVM register definitions -------*- tablegen -*-===//
+//===- AVMRegisterInfo.td - AVM register definitions -------*- tablegen -*-===//
 
 let Namespace = "AVM" in {
   def sub_lo16 : SubRegIndex<16>;

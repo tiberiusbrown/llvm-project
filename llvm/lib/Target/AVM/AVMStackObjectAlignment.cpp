@@ -1,4 +1,4 @@
-//===-- AVMStackObjectAlignment.cpp - Aligned automatic storage -----------===//
+//===- AVMStackObjectAlignment.cpp - Aligned automatic storage ------------===//
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
@@ -32,7 +32,8 @@ static void alignObject(AllocaInst &AI, const DataLayout &DL) {
   if (Padding > UINT16_MAX ||
       (Size && Size->getFixedValue() > UINT16_MAX - Padding) ||
       (!Size && isa<ConstantInt>(AI.getArraySize())))
-    report_fatal_error("aligned AVM stack object exceeds the 16-bit address space");
+    report_fatal_error(
+        "aligned AVM stack object exceeds the 16-bit address space");
 
   Value *Bytes;
   if (Size) {

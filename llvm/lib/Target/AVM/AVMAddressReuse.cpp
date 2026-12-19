@@ -1,4 +1,4 @@
-//===-- AVMAddressReuse.cpp - Reuse available data addresses --------------===//
+//===- AVMAddressReuse.cpp - Reuse available data addresses ---------------===//
 
 #include "AVM.h"
 #include "AVMCostModel.h"

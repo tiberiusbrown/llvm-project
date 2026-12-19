@@ -1,4 +1,4 @@
-//===-- AVMISelLowering.h - AVM DAG lowering interface --------*- C++ -*-===//
+//===- AVMISelLowering.h - AVM DAG lowering interface -----------*- C++ -*-===//
 
 #ifndef LLVM_LIB_TARGET_AVM_AVMISELLOWERING_H
 #define LLVM_LIB_TARGET_AVM_AVMISELLOWERING_H
@@ -156,4 +156,4 @@ private:
 };
 } // namespace llvm
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_AVMISELLOWERING_H

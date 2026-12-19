@@ -1,4 +1,4 @@
-//===-- AVMMachineFunctionInfo.cpp - AVM machine function info -----------===//
+//===- AVMMachineFunctionInfo.cpp - AVM machine function info -------------===//
 
 #include "AVMMachineFunctionInfo.h"
 

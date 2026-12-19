@@ -1,3 +1,5 @@
+//===- AVMFixupKinds.h - AVM assembler fixups -------------------*- C++ -*-===//
+
 #ifndef LLVM_LIB_TARGET_AVM_MCTARGETDESC_AVMFIXUPKINDS_H
 #define LLVM_LIB_TARGET_AVM_MCTARGETDESC_AVMFIXUPKINDS_H
 
@@ -21,4 +23,4 @@ enum Fixups : unsigned {
 
 } // namespace llvm::AVM
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_MCTARGETDESC_AVMFIXUPKINDS_H

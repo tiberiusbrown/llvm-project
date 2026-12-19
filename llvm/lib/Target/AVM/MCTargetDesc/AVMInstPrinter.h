@@ -1,3 +1,5 @@
+//===- AVMInstPrinter.h - AVM assembly printer ------------------*- C++ -*-===//
+
 #ifndef LLVM_LIB_TARGET_AVM_MCTARGETDESC_AVMINSTPRINTER_H
 #define LLVM_LIB_TARGET_AVM_MCTARGETDESC_AVMINSTPRINTER_H
 
@@ -26,4 +28,4 @@ private:
 
 } // namespace llvm
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_MCTARGETDESC_AVMINSTPRINTER_H

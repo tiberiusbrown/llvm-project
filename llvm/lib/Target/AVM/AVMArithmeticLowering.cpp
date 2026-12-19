@@ -1,4 +1,4 @@
-//===-- AVMArithmeticLowering.cpp - AVM arithmetic lowering ---------------===//
+//===- AVMArithmeticLowering.cpp - AVM arithmetic lowering ----------------===//
 
 #include "AVMISelLowering.h"
 

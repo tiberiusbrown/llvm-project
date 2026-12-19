@@ -1,4 +1,4 @@
-//===-- AVM.h - Top-level AVM backend interface -------------*- C++ -*-===//
+//===- AVM.h - Top-level AVM backend interface ------------------*- C++ -*-===//
 
 #ifndef LLVM_LIB_TARGET_AVM_AVM_H
 #define LLVM_LIB_TARGET_AVM_AVM_H
@@ -66,4 +66,4 @@ void initializeAVMSystemServiceRegionsPass(PassRegistry &);
 void initializeAVMExpandSystemServicesPass(PassRegistry &);
 } // namespace llvm
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_AVM_H

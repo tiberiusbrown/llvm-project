@@ -1,4 +1,4 @@
-//===-- AVMTargetObjectFile.h - AVM ELF section lowering ------*- C++ -*-===//
+//===- AVMTargetObjectFile.h - AVM ELF section lowering ---------*- C++ -*-===//
 
 #ifndef LLVM_LIB_TARGET_AVM_AVMTARGETOBJECTFILE_H
 #define LLVM_LIB_TARGET_AVM_AVMTARGETOBJECTFILE_H
@@ -33,8 +33,7 @@ public:
                                  const TargetMachine &TM) const override;
 
   MCSection *getSectionForConstant(const DataLayout &DL, SectionKind Kind,
-                                   const Constant *C,
-                                   Align &Alignment,
+                                   const Constant *C, Align &Alignment,
                                    const Function *F) const override;
 
   MCSection *getSectionForConstant(const DataLayout &DL, SectionKind Kind,
@@ -69,4 +68,4 @@ private:
 };
 } // namespace llvm
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_AVMTARGETOBJECTFILE_H

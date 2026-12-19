@@ -1,4 +1,4 @@
-//===-- AVMSystemServiceRegions.cpp - Fixed service regions --------------===//
+//===- AVMSystemServiceRegions.cpp - Service register reuse ---------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
@@ -132,9 +132,8 @@ static bool serviceHasConflictingInput(const MachineInstr &MI,
 }
 
 static bool hasConflictingInputBetween(ArrayRef<MachineInstr *> Services,
-                                       unsigned FirstIndex,
-                                       unsigned LastIndex, MCPhysReg PhysReg,
-                                       Register Value,
+                                       unsigned FirstIndex, unsigned LastIndex,
+                                       MCPhysReg PhysReg, Register Value,
                                        MachineRegisterInfo &MRI,
                                        const TargetRegisterInfo &TRI) {
   for (unsigned I = FirstIndex + 1; I < LastIndex; ++I)
@@ -144,20 +143,20 @@ static bool hasConflictingInputBetween(ArrayRef<MachineInstr *> Services,
 }
 
 static std::optional<int64_t> getI16Immediate(Register Reg,
-                                             MachineRegisterInfo &MRI) {
+                                              MachineRegisterInfo &MRI) {
   if (!Reg.isVirtual())
     return std::nullopt;
   MachineInstr *Def = MRI.getUniqueVRegDef(Reg);
-  if (!Def || (Def->getOpcode() != AVM::LDI8_PSEUDO &&
-               Def->getOpcode() != AVM::LDI16_PSEUDO) ||
+  if (!Def ||
+      (Def->getOpcode() != AVM::LDI8_PSEUDO &&
+       Def->getOpcode() != AVM::LDI16_PSEUDO) ||
       !Def->getOperand(1).isImm())
     return std::nullopt;
   return Def->getOperand(1).getImm();
 }
 
-static std::optional<AffineValue> decomposeAffineI16(Register Reg,
-                                                     MachineRegisterInfo &MRI,
-                                                     unsigned Depth = 0) {
+static std::optional<AffineValue>
+decomposeAffineI16(Register Reg, MachineRegisterInfo &MRI, unsigned Depth = 0) {
   if (!Reg.isVirtual())
     return std::nullopt;
 
@@ -184,7 +183,8 @@ static std::optional<AffineValue> decomposeAffineI16(Register Reg,
       Register RHS = Def->getOperand(2).getReg();
       if (auto Immediate = getI16Immediate(RHS, MRI)) {
         Source = LHS;
-        Offset = Def->getOpcode() == AVM::SUB16_PSEUDO ? -*Immediate : *Immediate;
+        Offset =
+            Def->getOpcode() == AVM::SUB16_PSEUDO ? -*Immediate : *Immediate;
       } else if (auto Immediate = getI16Immediate(LHS, MRI)) {
         Source = RHS;
         Scale = Def->getOpcode() == AVM::SUB16_PSEUDO ? -1 : 1;
@@ -257,13 +257,11 @@ static bool setupIsSafe(const AffineValue &Value) {
   });
 }
 
-static bool chainAffineInputs(ArrayRef<MachineInstr *> Services,
-                              MachineRegisterInfo &MRI,
-                              const TargetInstrInfo &TII,
-                              const TargetRegisterInfo &TRI,
-                              MachineDominatorTree *MDT = nullptr,
-                              const DenseMap<MachineInstr *, MachineInstr *> *
-                                  SetupPoints = nullptr) {
+static bool chainAffineInputs(
+    ArrayRef<MachineInstr *> Services, MachineRegisterInfo &MRI,
+    const TargetInstrInfo &TII, const TargetRegisterInfo &TRI,
+    MachineDominatorTree *MDT = nullptr,
+    const DenseMap<MachineInstr *, MachineInstr *> *SetupPoints = nullptr) {
   bool Changed = false;
   SmallVector<ServiceUse, 8> AllUses = collectServiceUses(Services);
 
@@ -327,16 +325,17 @@ static bool chainAffineInputs(ArrayRef<MachineInstr *> Services,
 
     for (unsigned I = 1; I != Values.size(); ++I) {
       int64_t Delta = Values[I].Offset - PreviousOffset;
-      if (Values[I].Base != Base ||
-          Values[I].Scale != Values.front().Scale || !isInt<8>(Delta)) {
+      if (Values[I].Base != Base || Values[I].Scale != Values.front().Scale ||
+          !isInt<8>(Delta)) {
         Valid = false;
         break;
       }
 
       Register Reg = Values[I].Reg;
 
-      // The common affine root is intentionally retained. Its other uses include
-      // the setup instructions that originally materialized the derived values.
+      // The common affine root is intentionally retained. Its other uses
+      // include the setup instructions that originally materialized the derived
+      // values.
       if (Reg != Base && CheckedRegs.insert(Reg).second) {
         for (MachineOperand &Use : MRI.use_nodbg_operands(Reg)) {
           MachineInstr *User = Use.getParent();
@@ -344,7 +343,7 @@ static bool chainAffineInputs(ArrayRef<MachineInstr *> Services,
           bool CoveredServiceUse =
               llvm::any_of(Run, [&](const ServiceUse &Service) {
                 return Service.MI == User &&
-                      Service.OperandNo == Use.getOperandNo();
+                       Service.OperandNo == Use.getOperandNo();
               });
 
           if (!CoveredServiceUse && !CoveredSetup.contains(User)) {
@@ -377,8 +376,7 @@ static bool chainAffineInputs(ArrayRef<MachineInstr *> Services,
     MachineInstr *FirstSetup = SetupPoint(Run.front());
     MachineBasicBlock &MBB = *FirstSetup->getParent();
     Register Chain = MRI.createVirtualRegister(FixedRC);
-    BuildMI(MBB, FirstSetup->getIterator(),
-            Run.front().MI->getDebugLoc(),
+    BuildMI(MBB, FirstSetup->getIterator(), Run.front().MI->getDebugLoc(),
             TII.get(TargetOpcode::COPY), Chain)
         .addReg(Values.front().Reg);
     Run.front().MI->getOperand(Run.front().OperandNo).setReg(Chain);
@@ -441,7 +439,7 @@ struct ConditionalService {
 // can advance the carrier whether or not an earlier service executed.
 static std::optional<ConditionalService>
 getConditionalService(MachineBasicBlock &Test, ArrayRef<MCPhysReg> RequiredRegs,
-                       const TargetRegisterInfo &TRI) {
+                      const TargetRegisterInfo &TRI) {
   if (Test.succ_size() != 2)
     return std::nullopt;
   for (MachineInstr &MI : Test) {
@@ -481,8 +479,8 @@ getConditionalService(MachineBasicBlock &Test, ArrayRef<MCPhysReg> RequiredRegs,
         Valid = false;
       } else {
         for (const MachineOperand &MO : MI.operands())
-          if (MO.isReg() && aliasesRequiredServiceRegister(
-                                MO.getReg(), RequiredRegs, TRI))
+          if (MO.isReg() &&
+              aliasesRequiredServiceRegister(MO.getReg(), RequiredRegs, TRI))
             Valid = false;
       }
     }
@@ -669,20 +667,21 @@ static bool isImmediateMaterialization(Register Value,
   switch (Def->getOpcode()) {
   case AVM::LDI8_PSEUDO:
   case AVM::LDI16_PSEUDO:
-    return Def->getNumExplicitOperands() == 2 &&
-           Def->getOperand(1).isImm();
+    return Def->getNumExplicitOperands() == 2 && Def->getOperand(1).isImm();
   case AVM::LDI32_PSEUDO:
-    return Def->getNumExplicitOperands() == 3 &&
-           Def->getOperand(1).isImm() && Def->getOperand(2).isImm();
+    return Def->getNumExplicitOperands() == 3 && Def->getOperand(1).isImm() &&
+           Def->getOperand(2).isImm();
   default:
     return false;
   }
 }
 
-static bool materializeImmediateCarrier(
-    Register Value, Register Dest, MachineBasicBlock &MBB,
-    MachineBasicBlock::iterator InsertAt, const DebugLoc &DL,
-    MachineRegisterInfo &MRI, const TargetInstrInfo &TII) {
+static bool materializeImmediateCarrier(Register Value, Register Dest,
+                                        MachineBasicBlock &MBB,
+                                        MachineBasicBlock::iterator InsertAt,
+                                        const DebugLoc &DL,
+                                        MachineRegisterInfo &MRI,
+                                        const TargetInstrInfo &TII) {
   if (!isImmediateMaterialization(Value, MRI))
     return false;
 
@@ -706,9 +705,9 @@ static bool canHoistDefinition(MachineInstr &Def, MachineLoop &Loop,
          !Def.isCall() && !Def.isInlineAsm() && !Def.isBarrier();
 }
 
-static bool loopConflictsWithCarrier(
-    MachineLoop &Loop, MCPhysReg PhysReg, Register Value,
-    MachineRegisterInfo &MRI, const TargetRegisterInfo &TRI) {
+static bool loopConflictsWithCarrier(MachineLoop &Loop, MCPhysReg PhysReg,
+                                     Register Value, MachineRegisterInfo &MRI,
+                                     const TargetRegisterInfo &TRI) {
   for (MachineBasicBlock *MBB : Loop.blocks()) {
     for (MachineInstr &MI : *MBB) {
       const AVMSystemServiceInfo *Info =
@@ -730,8 +729,7 @@ static bool loopConflictsWithCarrier(
         if (!TRI.regsOverlap(Input.PhysReg, PhysReg))
           continue;
 
-        if (!MO.isReg() ||
-            !areEquivalentServiceValues(MO.getReg(), Value, MRI))
+        if (!MO.isReg() || !areEquivalentServiceValues(MO.getReg(), Value, MRI))
           return true;
       }
     }
@@ -760,9 +758,8 @@ static bool createCommonCarriers(ArrayRef<MachineInstr *> Services,
       unsigned PreviousIndex = Candidate.Uses.back().ServiceIndex;
       if (!hasOutputBetween(Services, PreviousIndex, Use.ServiceIndex,
                             Use.Input->PhysReg, TRI) &&
-          !hasConflictingInputBetween(Services, PreviousIndex,
-                                      Use.ServiceIndex, Use.Input->PhysReg,
-                                      Value, MRI, TRI))
+          !hasConflictingInputBetween(Services, PreviousIndex, Use.ServiceIndex,
+                                      Use.Input->PhysReg, Value, MRI, TRI))
         Group = &Candidate;
       break;
     }
@@ -827,22 +824,22 @@ static bool createCommonCarriers(ArrayRef<MachineInstr *> Services,
     // operand in another fixed service register.
     bool HasCrossRegisterReuse = false;
     if (LoopInvariant && isImmediateMaterialization(Group.Value, MRI)) {
-      HasCrossRegisterReuse = llvm::any_of(AllUses, [&](const ServiceUse &Other) {
-        if (Other.Input->Kind != Group.Kind ||
-            Other.Input->PhysReg == Group.PhysReg ||
-            !Loop->contains(Other.MI->getParent()))
-          return false;
-        const MachineOperand &OtherMO =
-            Other.MI->getOperand(Other.OperandNo);
-        return OtherMO.isReg() &&
-               areEquivalentServiceValues(OtherMO.getReg(), Group.Value, MRI);
-      });
+      HasCrossRegisterReuse =
+          llvm::any_of(AllUses, [&](const ServiceUse &Other) {
+            if (Other.Input->Kind != Group.Kind ||
+                Other.Input->PhysReg == Group.PhysReg ||
+                !Loop->contains(Other.MI->getParent()))
+              return false;
+            const MachineOperand &OtherMO =
+                Other.MI->getOperand(Other.OperandNo);
+            return OtherMO.isReg() && areEquivalentServiceValues(
+                                          OtherMO.getReg(), Group.Value, MRI);
+          });
     }
 
     if (Group.Uses.size() < 2 &&
-        (!LoopInvariant ||
-         (isImmediateMaterialization(Group.Value, MRI) &&
-          !HasCrossRegisterReuse)))
+        (!LoopInvariant || (isImmediateMaterialization(Group.Value, MRI) &&
+                            !HasCrossRegisterReuse)))
       continue;
 
     MachineBasicBlock *InsertBlock = UseBlock;
@@ -872,8 +869,9 @@ static bool createCommonCarriers(ArrayRef<MachineInstr *> Services,
 
     // A loop-carried fixed value that survived loopConflictsWithCarrier is a
     // safe value home for equivalent operands in other service registers.
-    // Reusing it avoids keeping the original general value live across the loop;
-    // createLocalServiceCarriers will add only the required fixed-to-fixed copy.
+    // Reusing it avoids keeping the original general value live across the
+    // loop; createLocalServiceCarriers will add only the required
+    // fixed-to-fixed copy.
     if (LoopInvariant) {
       for (const ServiceUse &Other : AllUses) {
         if (Other.Input->Kind != Group.Kind ||
@@ -881,8 +879,7 @@ static bool createCommonCarriers(ArrayRef<MachineInstr *> Services,
             !MDT.dominates(InsertBlock, Other.MI->getParent()))
           continue;
 
-        MachineOperand &OtherMO =
-            Other.MI->getOperand(Other.OperandNo);
+        MachineOperand &OtherMO = Other.MI->getOperand(Other.OperandNo);
         if (!OtherMO.isReg() ||
             !areEquivalentServiceValues(OtherMO.getReg(), Group.Value, MRI))
           continue;
@@ -964,9 +961,9 @@ static bool createLocalServiceCarriers(ArrayRef<MachineInstr *> Services,
       // copies remain virtual until RA so AVMExpandSystemServices can resolve
       // swaps and other parallel-copy cycles safely.
       if (!isAVMFixedServiceRegisterClass(GeneralRC) &&
-          materializeImmediateCarrier(
-              GeneralInput, Input.PhysReg, *MI->getParent(),
-              MI->getIterator(), MI->getDebugLoc(), MRI, TII)) {
+          materializeImmediateCarrier(GeneralInput, Input.PhysReg,
+                                      *MI->getParent(), MI->getIterator(),
+                                      MI->getDebugLoc(), MRI, TII)) {
         InputMO.setReg(Input.PhysReg);
         InputMO.setIsKill(false);
         Changed = true;
@@ -1029,14 +1026,14 @@ static bool isPhysicalRegisterCopy(const MachineInstr &MI) {
 // range back to the source definition.  Restrict deterministic folding to
 // adjacent setup sequences: only debug instructions and non-overlapping fixed
 // carrier copies may appear between the definition and carrier copy.
-static bool canFoldOneUseCarrierCopy(
-    const MachineInstr &Copy, Register Src,
-    const TargetRegisterClass *FixedRC, MachineRegisterInfo &MRI,
-    const TargetRegisterInfo &TRI) {
+static bool canFoldOneUseCarrierCopy(const MachineInstr &Copy, Register Src,
+                                     const TargetRegisterClass *FixedRC,
+                                     MachineRegisterInfo &MRI,
+                                     const TargetRegisterInfo &TRI) {
   MachineInstr *Def = MRI.getVRegDef(Src);
   if (!Def || Def->getParent() != Copy.getParent())
     return false;
-  
+
   if (isPhysicalRegisterCopy(*Def))
     return false;
 
@@ -1048,8 +1045,7 @@ static bool canFoldOneUseCarrierCopy(
     if (It->isDebugInstr())
       continue;
     if (!It->isCopy() || It->getNumExplicitOperands() < 2 ||
-        !It->getOperand(0).isReg() ||
-        !It->getOperand(0).getReg().isVirtual())
+        !It->getOperand(0).isReg() || !It->getOperand(0).getReg().isVirtual())
       return false;
 
     const TargetRegisterClass *OtherRC =
@@ -1129,8 +1125,7 @@ static bool foldLocalServiceResultAdds(MachineFunction &MF,
       MachineInstr *Def = MRI.getVRegDef(Src);
       if (!isAVMFixedServiceRegisterClass(FixedRC) ||
           !AVM::GPR16RegClass.hasSubClassEq(FixedRC) ||
-          FixedRC->getNumRegs() != 1 || !Def ||
-          Def->getParent() != &MBB ||
+          FixedRC->getNumRegs() != 1 || !Def || Def->getParent() != &MBB ||
           !getAVMSystemServiceInfo(Def->getOpcode()))
         continue;
       MachineOperand *Use = MRI.getOneNonDBGUse(Dst);
@@ -1220,8 +1215,7 @@ static bool tieProductSums(MachineFunction &MF, MachineRegisterInfo &MRI,
         const MachineInstr *Phi = MRI.getUniqueVRegDef(Acc);
         const MachineInstr *Def = MRI.getUniqueVRegDef(Product);
         if (!Phi || !Phi->isPHI() || Phi->getParent() != &MBB || !Def ||
-            Def->getParent() != &MBB ||
-            Def->getOpcode() != AVM::MUL16_PSEUDO)
+            Def->getParent() != &MBB || Def->getOpcode() != AVM::MUL16_PSEUDO)
           continue;
         if (PhiNo == 1 && !TII.commuteInstruction(MI))
           continue;
@@ -1252,8 +1246,8 @@ static bool tieWideInputSums(MachineFunction &MF, MachineRegisterInfo &MRI,
         Register Input = MI.getOperand(3 - PhiNo).getReg();
         if (!Acc.isVirtual() || !Input.isVirtual() ||
             MI.getOperand(PhiNo).getSubReg() ||
-            MI.getOperand(3 - PhiNo).getSubReg() ||
-            !MRI.hasOneNonDBGUse(Acc) || !MRI.hasOneNonDBGUse(Input))
+            MI.getOperand(3 - PhiNo).getSubReg() || !MRI.hasOneNonDBGUse(Acc) ||
+            !MRI.hasOneNonDBGUse(Input))
           continue;
         const MachineInstr *Phi = MRI.getUniqueVRegDef(Acc);
         const MachineInstr *Def = MRI.getUniqueVRegDef(Input);
@@ -1328,8 +1322,8 @@ public:
                        RequiredRegs.end());
 
     if (MF.getTarget().getOptLevel() != CodeGenOptLevel::None) {
-      Changed |= chainConditionalServiceInputs(MF, RequiredRegs, MRI, MDT,
-                                               TII, TRI);
+      Changed |=
+          chainConditionalServiceInputs(MF, RequiredRegs, MRI, MDT, TII, TRI);
       for (MachineBasicBlock &MBB : MF) {
         auto RegionBegin = MBB.begin();
         while (RegionBegin != MBB.end()) {
@@ -1430,10 +1424,10 @@ public:
           if (!UseLoop->contains(MI.getParent())) {
             auto WordCost = [](const MachineOperand &MO) {
               uint16_t Bits = MO.getImm();
-              return AVM::getFixedCycles(
-                  !Bits ? AVM::AVMCostKind::ClrUpper
-                        : isUInt<8>(Bits) ? AVM::AVMCostKind::Ldi8Upper
-                                         : AVM::AVMCostKind::Ldi16Upper);
+              return AVM::getFixedCycles(!Bits ? AVM::AVMCostKind::ClrUpper
+                                         : isUInt<8>(Bits)
+                                             ? AVM::AVMCostKind::Ldi8Upper
+                                             : AVM::AVMCostKind::Ldi16Upper);
             };
             // Full-width nonzero words can cost more to materialize than
             // reloading a short stack slot. Keep those invariants available
@@ -1442,7 +1436,8 @@ public:
             unsigned Cost = WordCost(MI.getOperand(1));
             if (Words == 2)
               Cost += WordCost(MI.getOperand(2));
-            if (Cost > Words * AVM::getFixedCycles(AVM::AVMCostKind::LdSp16Short))
+            if (Cost >
+                Words * AVM::getFixedCycles(AVM::AVMCostKind::LdSp16Short))
               continue;
           }
           if (UseLoop->contains(MI.getParent())) {

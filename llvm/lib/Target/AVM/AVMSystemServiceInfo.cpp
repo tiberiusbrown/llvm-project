@@ -1,4 +1,4 @@
-//===-- AVMSystemServiceInfo.cpp - AVM system-service metadata -----------===//
+//===- AVMSystemServiceInfo.cpp - AVM service descriptors -----------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
@@ -293,8 +293,8 @@ static constexpr AVMServiceInputInfo SetTextFontInputs[] = {
 static constexpr AVMServiceMemoryAccessInfo SetTextFontMemory[] = {
     {MB::LogicalArgument, 0, "", 1, MachineMemOperand::MOLoad, MS::Constant, 0,
      3},
-    {MB::LogicalArgument, 1, "__avm_text_state", 0,
-     MachineMemOperand::MOStore, MS::Constant, 0, 7},
+    {MB::LogicalArgument, 1, "__avm_text_state", 0, MachineMemOperand::MOStore,
+     MS::Constant, 0, 7},
 };
 
 static constexpr AVMServiceInputInfo SetTextModeInputs[] = {
@@ -304,8 +304,8 @@ static constexpr AVMServiceInputInfo SetTextModeInputs[] = {
 static constexpr AVMServiceMemoryAccessInfo SetTextModeMemory[] = {
     // The mode is one byte within the seven-byte state object. Model the whole
     // object so mode changes alias every draw's selected-state read.
-    {MB::LogicalArgument, 1, "__avm_text_state", 0,
-     MachineMemOperand::MOStore, MS::Constant, 0, 7},
+    {MB::LogicalArgument, 1, "__avm_text_state", 0, MachineMemOperand::MOStore,
+     MS::Constant, 0, 7},
 };
 
 static constexpr AVMServiceInputInfo DrawTextInputs[] = {
@@ -342,12 +342,12 @@ static constexpr AVMServiceInputInfo DrawTextFVPInputs[] = {
 static constexpr AVMServiceMemoryAccessInfo DrawTextMemory[] = {
     {MB::LogicalArgument, 2, "", 0, MachineMemOperand::MOLoad, MS::AfterPointer,
      0, 0},
-    {MB::LogicalArgument, 3, "__avm_text_state", 0,
-     MachineMemOperand::MOLoad, MS::Constant, 0, 7},
-    {MB::LogicalArgument, 4, "__avm_framebuffer", 0,
-     MachineMemOperand::MOLoad, MS::Constant, 0, 1024},
-    {MB::LogicalArgument, 4, "__avm_framebuffer", 0,
-     MachineMemOperand::MOStore, MS::Constant, 0, 1024},
+    {MB::LogicalArgument, 3, "__avm_text_state", 0, MachineMemOperand::MOLoad,
+     MS::Constant, 0, 7},
+    {MB::LogicalArgument, 4, "__avm_framebuffer", 0, MachineMemOperand::MOLoad,
+     MS::Constant, 0, 1024},
+    {MB::LogicalArgument, 4, "__avm_framebuffer", 0, MachineMemOperand::MOStore,
+     MS::Constant, 0, 1024},
     // Glyph records and images are reached through the cached glyph-table
     // pointer in selected text state.
     {MB::UnknownAddressSpace, 0, "", 1, MachineMemOperand::MOLoad,
@@ -356,12 +356,12 @@ static constexpr AVMServiceMemoryAccessInfo DrawTextMemory[] = {
 static constexpr AVMServiceMemoryAccessInfo DrawTextPMemory[] = {
     {MB::LogicalArgument, 2, "", 1, MachineMemOperand::MOLoad, MS::AfterPointer,
      0, 0},
-    {MB::LogicalArgument, 3, "__avm_text_state", 0,
-     MachineMemOperand::MOLoad, MS::Constant, 0, 7},
-    {MB::LogicalArgument, 4, "__avm_framebuffer", 0,
-     MachineMemOperand::MOLoad, MS::Constant, 0, 1024},
-    {MB::LogicalArgument, 4, "__avm_framebuffer", 0,
-     MachineMemOperand::MOStore, MS::Constant, 0, 1024},
+    {MB::LogicalArgument, 3, "__avm_text_state", 0, MachineMemOperand::MOLoad,
+     MS::Constant, 0, 7},
+    {MB::LogicalArgument, 4, "__avm_framebuffer", 0, MachineMemOperand::MOLoad,
+     MS::Constant, 0, 1024},
+    {MB::LogicalArgument, 4, "__avm_framebuffer", 0, MachineMemOperand::MOStore,
+     MS::Constant, 0, 1024},
     {MB::UnknownAddressSpace, 0, "", 1, MachineMemOperand::MOLoad,
      MS::AfterPointer, 0, 0},
 };
@@ -371,12 +371,12 @@ static constexpr AVMServiceMemoryAccessInfo DrawTextFVMemory[] = {
      0, 0},
     {MB::LogicalArgument, 3, "", 0, MachineMemOperand::MOLoad, MS::AfterPointer,
      0, 0},
-    {MB::LogicalArgument, 4, "__avm_text_state", 0,
-     MachineMemOperand::MOLoad, MS::Constant, 0, 7},
-    {MB::LogicalArgument, 5, "__avm_framebuffer", 0,
-     MachineMemOperand::MOLoad, MS::Constant, 0, 1024},
-    {MB::LogicalArgument, 5, "__avm_framebuffer", 0,
-     MachineMemOperand::MOStore, MS::Constant, 0, 1024},
+    {MB::LogicalArgument, 4, "__avm_text_state", 0, MachineMemOperand::MOLoad,
+     MS::Constant, 0, 7},
+    {MB::LogicalArgument, 5, "__avm_framebuffer", 0, MachineMemOperand::MOLoad,
+     MS::Constant, 0, 1024},
+    {MB::LogicalArgument, 5, "__avm_framebuffer", 0, MachineMemOperand::MOStore,
+     MS::Constant, 0, 1024},
     {MB::UnknownAddressSpace, 0, "", 0, MachineMemOperand::MOLoad,
      MS::AfterPointer, 0, 0},
     {MB::UnknownAddressSpace, 0, "", 1, MachineMemOperand::MOLoad,
@@ -387,12 +387,12 @@ static constexpr AVMServiceMemoryAccessInfo DrawTextFVPMemory[] = {
      0, 0},
     {MB::LogicalArgument, 3, "", 0, MachineMemOperand::MOLoad, MS::AfterPointer,
      0, 0},
-    {MB::LogicalArgument, 4, "__avm_text_state", 0,
-     MachineMemOperand::MOLoad, MS::Constant, 0, 7},
-    {MB::LogicalArgument, 5, "__avm_framebuffer", 0,
-     MachineMemOperand::MOLoad, MS::Constant, 0, 1024},
-    {MB::LogicalArgument, 5, "__avm_framebuffer", 0,
-     MachineMemOperand::MOStore, MS::Constant, 0, 1024},
+    {MB::LogicalArgument, 4, "__avm_text_state", 0, MachineMemOperand::MOLoad,
+     MS::Constant, 0, 7},
+    {MB::LogicalArgument, 5, "__avm_framebuffer", 0, MachineMemOperand::MOLoad,
+     MS::Constant, 0, 1024},
+    {MB::LogicalArgument, 5, "__avm_framebuffer", 0, MachineMemOperand::MOStore,
+     MS::Constant, 0, 1024},
     {MB::UnknownAddressSpace, 0, "", 0, MachineMemOperand::MOLoad,
      MS::AfterPointer, 0, 0},
     {MB::UnknownAddressSpace, 0, "", 1, MachineMemOperand::MOLoad,
@@ -426,8 +426,8 @@ static constexpr AVMServiceInputInfo SetSpriteInputs[] = {
 };
 static constexpr AVMServiceMemoryAccessInfo SetSpriteMemory[] = {
     // width and height at offsets 0 and 1
-    {MB::LogicalArgument, 0, "", 1,
-     MachineMemOperand::MOLoad, MS::Constant, 0, 2},
+    {MB::LogicalArgument, 0, "", 1, MachineMemOperand::MOLoad, MS::Constant, 0,
+     2},
 
     // raw pointer + width + height
     {MB::LogicalArgument, 1, "__avm_current_sprite", 0,
@@ -449,15 +449,15 @@ static constexpr AVMServiceMemoryAccessInfo SpriteNoPtrMemory[] = {
     {MB::LogicalArgument, 3, "__avm_current_sprite", 0,
      MachineMemOperand::MOLoad, MS::Constant, 0, 5},
 
-    {MB::LogicalArgument, 4, "__avm_framebuffer", 0,
-     MachineMemOperand::MOLoad, MS::Constant, 0, 1024},
+    {MB::LogicalArgument, 4, "__avm_framebuffer", 0, MachineMemOperand::MOLoad,
+     MS::Constant, 0, 1024},
 
-    {MB::LogicalArgument, 4, "__avm_framebuffer", 0,
-     MachineMemOperand::MOStore, MS::Constant, 0, 1024},
+    {MB::LogicalArgument, 4, "__avm_framebuffer", 0, MachineMemOperand::MOStore,
+     MS::Constant, 0, 1024},
 
     // Selected sprite data at a runtime-cached, unknown AS1 address.
-    {MB::UnknownAddressSpace, 0, "", 1,
-     MachineMemOperand::MOLoad, MS::AfterPointer, 0, 0},
+    {MB::UnknownAddressSpace, 0, "", 1, MachineMemOperand::MOLoad,
+     MS::AfterPointer, 0, 0},
 };
 
 static constexpr AVMServiceInputInfo TilemapInputs[] = {
@@ -482,15 +482,15 @@ static constexpr AVMServiceMemoryAccessInfo TilemapMemory[] = {
     {MB::LogicalArgument, 6, "__avm_current_sprite", 0,
      MachineMemOperand::MOLoad, MS::Constant, 0, 5},
 
-    {MB::LogicalArgument, 7, "__avm_framebuffer", 0,
-     MachineMemOperand::MOLoad, MS::Constant, 0, 1024},
+    {MB::LogicalArgument, 7, "__avm_framebuffer", 0, MachineMemOperand::MOLoad,
+     MS::Constant, 0, 1024},
 
-    {MB::LogicalArgument, 7, "__avm_framebuffer", 0,
-     MachineMemOperand::MOStore, MS::Constant, 0, 1024},
+    {MB::LogicalArgument, 7, "__avm_framebuffer", 0, MachineMemOperand::MOStore,
+     MS::Constant, 0, 1024},
 
     // Selected sprite data at a runtime-cached, unknown AS1 address.
-    {MB::UnknownAddressSpace, 0, "", 1,
-     MachineMemOperand::MOLoad, MS::AfterPointer, 0, 0},
+    {MB::UnknownAddressSpace, 0, "", 1, MachineMemOperand::MOLoad,
+     MS::AfterPointer, 0, 0},
 };
 
 static constexpr AVMServiceInputInfo FilledRectInputs[] = {
@@ -503,11 +503,11 @@ static constexpr AVMServiceInputInfo FilledRectInputs[] = {
     {4, VK::I16, MCPhysReg(), PP::None, false},
 };
 static constexpr AVMServiceMemoryAccessInfo FilledRectMemory[] = {
-    {MB::LogicalArgument, 4, "__avm_framebuffer", 0,
-     MachineMemOperand::MOLoad, MS::Constant, 0, 1024},
+    {MB::LogicalArgument, 4, "__avm_framebuffer", 0, MachineMemOperand::MOLoad,
+     MS::Constant, 0, 1024},
 
-    {MB::LogicalArgument, 4, "__avm_framebuffer", 0,
-     MachineMemOperand::MOStore, MS::Constant, 0, 1024},
+    {MB::LogicalArgument, 4, "__avm_framebuffer", 0, MachineMemOperand::MOStore,
+     MS::Constant, 0, 1024},
 };
 
 static constexpr AVMServiceMemoryAccessInfo PersistenceSaveMemory[] = {
@@ -535,8 +535,7 @@ SERVICE(SYS_SAVE_PSEUDO, R4R5Inputs, {}, PersistenceSaveMemory);
 SERVICE(SYS_LOAD_PSEUDO, R4R5Inputs, TiedR4Output, PersistenceLoadMemory);
 SERVICE(SYS_SAVE_EXISTS_PSEUDO, R4Input, TiedR4Output, {});
 SERVICE(SYS_DISPLAY_PSEUDO, R4Input, {}, DisplayMemory);
-SERVICE(SYS_SEND_DISPLAY_COMMAND_PSEUDO, R4R5Inputs, {},
-        DisplayCommandMemory);
+SERVICE(SYS_SEND_DISPLAY_COMMAND_PSEUDO, R4R5Inputs, {}, DisplayCommandMemory);
 SERVICE(SYS_GET_SYSTEM_WIDTH_PSEUDO, {}, MillisOutputs, {});
 SERVICE(SYS_GET_SYSTEM_HEIGHT_PSEUDO, {}, MillisOutputs, {});
 SERVICE(SYS_GET_SYSTEM_DISPLAY_TYPE_PSEUDO, {}, MillisOutputs, {});
@@ -565,8 +564,7 @@ SERVICE(SYS_STRCMP_PSEUDO, StrcmpInputs, TiedR4Output, StrcmpMemory);
 SERVICE(SYS_STRLEN_PSEUDO, StrlenInputs, TiedR4Output, StrlenMemory);
 SERVICE(SYS_STRNCPY_PSEUDO, MemoryInputs, TiedR4Output, StrncpyMemory);
 SERVICE(SYS_STRNCAT_PSEUDO, MemoryInputs, TiedR4Output, StrncatMemory);
-SERVICE(SYS_VSNPRINTF_PSEUDO, VsnprintfInputs, TiedR4Output,
-        VsnprintfMemory);
+SERVICE(SYS_VSNPRINTF_PSEUDO, VsnprintfInputs, TiedR4Output, VsnprintfMemory);
 SERVICE(SYS_VSNPRINTF_P_PSEUDO, VsnprintfPInputs, TiedR4Output,
         VsnprintfPMemory);
 SERVICE(SYS_DEBUG_PRINTFV_PSEUDO, DebugPrintfVInputs, R4Output,
@@ -575,8 +573,7 @@ SERVICE(SYS_DEBUG_PRINTFV_P_PSEUDO, DebugPrintfVPInputs, R4Output,
         DebugPrintfVPMemory);
 SERVICE(SYS_SET_TEXT_FONT_PSEUDO, SetTextFontInputs, {}, SetTextFontMemory);
 SERVICE(SYS_SET_TEXT_MODE_PSEUDO, SetTextModeInputs, {}, SetTextModeMemory);
-SERVICE(SYS_DRAW_TEXT_PSEUDO, DrawTextInputs, TextCursorOutput,
-        DrawTextMemory);
+SERVICE(SYS_DRAW_TEXT_PSEUDO, DrawTextInputs, TextCursorOutput, DrawTextMemory);
 SERVICE(SYS_DRAW_TEXT_P_PSEUDO, DrawTextPInputs, TextCursorOutput,
         DrawTextPMemory);
 SERVICE(SYS_DRAW_TEXTFV_PSEUDO, DrawTextFVInputs, TextCursorOutput,

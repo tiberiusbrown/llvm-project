@@ -1,4 +1,4 @@
-//===-- AVMFinalControlFlow.cpp - Final AVM control-flow cleanup --------===//
+//===- AVMFinalControlFlow.cpp - Final AVM control-flow cleanup -----------===//
 
 #include "AVM.h"
 #include "AVMFrameLowering.h"

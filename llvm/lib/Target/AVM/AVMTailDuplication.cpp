@@ -1,4 +1,4 @@
-//===-- AVMTailDuplication.cpp - Late AVM tail duplication ---------------===//
+//===- AVMTailDuplication.cpp - Late AVM tail duplication -----------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
@@ -607,11 +607,9 @@ bool AVMTailDuplication::tryPlaceTailAsFallthrough(
   }
   PlacedScore = transferCost(Tail, Tail, NewTailBranchOffset, NewOffsets, MBPI,
                              TII, false);
-  BranchProbability PToTail =
-      MBPI.getEdgeProbability(&Predecessor, &Tail);
+  BranchProbability PToTail = MBPI.getEdgeProbability(&Predecessor, &Tail);
   double EdgeFrequency =
-      static_cast<double>(
-          MBFI.getBlockFreq(&Predecessor).getFrequency()) *
+      static_cast<double>(MBFI.getBlockFreq(&Predecessor).getFrequency()) *
       static_cast<double>(PToTail.getNumerator()) /
       static_cast<double>(PToTail.getDenominator());
   double ExpectedJumpSaving = EdgeFrequency * JumpCost;
@@ -621,8 +619,7 @@ bool AVMTailDuplication::tryPlaceTailAsFallthrough(
   // Static block frequencies can understate a profitable inner-loop edge.  A
   // small margin admits those cases while rejecting placements whose shared
   // tail becomes materially more expensive for its other predecessors.
-  bool FrequencyModelRejects =
-      ExpectedTailPenalty > ExpectedJumpSaving * 1.25;
+  bool FrequencyModelRejects = ExpectedTailPenalty > ExpectedJumpSaving * 1.25;
   bool RangeDegrades =
       branchRangeDegrades(MF, Predecessor, Tail, OldOffsets, NewOffsets, TII);
   if (PlacedScore >= OriginalScore || FrequencyModelRejects || RangeDegrades) {

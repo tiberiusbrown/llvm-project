@@ -1,3 +1,5 @@
+//===- AVMMCTargetDesc.h - AVM MC target interfaces -------------*- C++ -*-===//
+
 #ifndef LLVM_LIB_TARGET_AVM_MCTARGETDESC_AVMMCTARGETDESC_H
 #define LLVM_LIB_TARGET_AVM_MCTARGETDESC_AVMMCTARGETDESC_H
 
@@ -20,8 +22,7 @@ MCAsmBackend *createAVMAsmBackend(const Target &, const MCSubtargetInfo &,
                                   const MCRegisterInfo &,
                                   const MCTargetOptions &);
 MCCodeEmitter *createAVMMCCodeEmitter(const MCInstrInfo &, MCContext &);
-std::unique_ptr<MCObjectTargetWriter>
-createAVMELFObjectWriter(uint8_t OSABI);
+std::unique_ptr<MCObjectTargetWriter> createAVMELFObjectWriter(uint8_t OSABI);
 
 namespace AVM_MC {
 void canonicalizeMemoryInstruction(MCInst &Inst);
@@ -36,4 +37,4 @@ void canonicalizeMemoryInstruction(MCInst &Inst);
 #define GET_SUBTARGETINFO_ENUM
 #include "AVMGenSubtargetInfo.inc"
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_MCTARGETDESC_AVMMCTARGETDESC_H

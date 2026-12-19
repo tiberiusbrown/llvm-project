@@ -1,4 +1,4 @@
-//===- AVM.cpp ------------------------------------------------------------===//
+//===- AVM.cpp - AVM ELF relocations and relaxation -----------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -59,7 +59,8 @@ struct AVMEdit {
   uint64_t newEnd() const { return newOffset + newSize; }
 
   uint64_t paddingAt(uint64_t adjustedOffset) const {
-    const uint64_t padding = offsetToAlignment(adjustedOffset, Align(alignment));
+    const uint64_t padding =
+        offsetToAlignment(adjustedOffset, Align(alignment));
     return padding <= maxPadding ? padding : 0;
   }
 };
@@ -178,14 +179,13 @@ public:
                              uint8_t *range) const override {
     if (originalBegin < 0)
       return;
-    uint32_t originalLength = uint32_t(range[0]) |
-                              uint32_t(range[1]) << 8 |
-                              uint32_t(range[2]) << 16;
+    uint32_t originalLength =
+        uint32_t(range[0]) | uint32_t(range[1]) << 8 | uint32_t(range[2]) << 16;
     if (originalLength == 0)
       return;
     int64_t finalBegin = adjustRelocAddend(sym, originalBegin);
     int64_t finalEnd = translateAddend(sym, originalBegin + originalLength,
-                                      /*beforeInsertion=*/true);
+                                       /*beforeInsertion=*/true);
     if (finalEnd < finalBegin || finalEnd - finalBegin > 0xffffff) {
       Err(ctx) << "invalid AVM .debug_frame range after relaxation";
       return;
@@ -203,8 +203,8 @@ public:
   // after layout, so the reference needs no other check. Other program-space
   // references stay invalid.
   bool isTypeidAliasTarget(const Symbol &sym) const {
-    Symbol *marker = ctx.symtab->find(
-        (Twine("__avm_rtti_alias.") + sym.getName()).str());
+    Symbol *marker =
+        ctx.symtab->find((Twine("__avm_rtti_alias.") + sym.getName()).str());
     return marker && marker->isUndefined();
   }
 
@@ -220,8 +220,7 @@ public:
     if ((flags & (SHF_AVM_PROGSPACE | SHF_AVM_DATASPACE)) == 0 ||
         flags & required)
       return;
-    if (isData && (flags & SHF_AVM_PROGSPACE) &&
-        isTypeidAliasTarget(sym))
+    if (isData && (flags & SHF_AVM_PROGSPACE) && isTypeidAliasTarget(sym))
       return;
     Err(ctx) << "AVM relocation " << type << " against symbol '" << &sym
              << "' requires a " << (isData ? "data" : "program")
@@ -334,8 +333,7 @@ static bool isRelaxCandidate(const Relocation &rel) {
 }
 
 static AVMRelaxKind getRelaxKind(ArrayRef<uint8_t> content,
-                                 const Relocation &rel,
-                                 uint64_t &size) {
+                                 const Relocation &rel, uint64_t &size) {
   const uint64_t offset = rel.offset;
   if (offset >= content.size())
     return AVMRelaxNone;
@@ -362,15 +360,17 @@ uint64_t AVMRelaxation::translate(uint64_t offset, bool beforeInsertion) const {
   // An end-of-symbol anchor at a zero-length alignment stays before inserted
   // padding. An instruction, relocation, or label at that offset follows it.
   if (beforeInsertion) {
-    auto it = llvm::lower_bound(edits, offset, [](const AVMEdit &edit, uint64_t p) {
-      return edit.offset < p;
-    });
+    auto it =
+        llvm::lower_bound(edits, offset, [](const AVMEdit &edit, uint64_t p) {
+          return edit.offset < p;
+        });
     if (it != edits.end() && it->offset == offset && it->originalSize == 0)
       return it->newOffset;
   }
-  auto it = llvm::upper_bound(edits, offset, [](uint64_t p, const AVMEdit &edit) {
-    return p < edit.offset;
-  });
+  auto it =
+      llvm::upper_bound(edits, offset, [](uint64_t p, const AVMEdit &edit) {
+        return p < edit.offset;
+      });
   if (it == edits.begin())
     return offset;
 
@@ -465,9 +465,9 @@ static std::optional<AVMRelaxation> collectAVMEdits(Ctx &ctx,
   // The scanner omits references to undefined symbols after reporting them.
   // A missing R_AVM_FAR24 in that case is already diagnosed.
   if (llvm::any_of(ctx.undefErrs, [&](const UndefinedDiag &undef) {
-        return !undef.isWarning && llvm::any_of(undef.locs, [&](const auto &loc) {
-                 return loc.sec == &sec;
-               });
+        return !undef.isWarning &&
+               llvm::any_of(undef.locs,
+                            [&](const auto &loc) { return loc.sec == &sec; });
       }))
     return std::nullopt;
 
@@ -565,10 +565,10 @@ static std::optional<AVMRelaxation> collectAVMEdits(Ctx &ctx,
       continue;
     }
     unsigned farCount = 0;
-    auto first = llvm::lower_bound(relocs, offset,
-                                  [](const Relocation &r, uint64_t p) {
-                                    return r.offset < p;
-                                  });
+    auto first =
+        llvm::lower_bound(relocs, offset, [](const Relocation &r, uint64_t p) {
+          return r.offset < p;
+        });
     for (auto it = first; it != relocs.end() && it->offset < offset + size;
          ++it) {
       if (it->type != R_AVM_FAR24)
@@ -640,8 +640,9 @@ void AVMTarget::initRelaxation() const {
   }
 }
 
-std::optional<uint64_t> AVMTarget::getOriginalTargetOffset(
-    const Defined &sym, int64_t addend, const AVMRelaxation &state) const {
+std::optional<uint64_t>
+AVMTarget::getOriginalTargetOffset(const Defined &sym, int64_t addend,
+                                   const AVMRelaxation &state) const {
   uint64_t original = sym.value;
   if (!sym.isSection()) {
     auto it = originalSymbolOffsets.find(&sym);
@@ -658,7 +659,7 @@ std::optional<uint64_t> AVMTarget::getOriginalTargetOffset(
 }
 
 int64_t AVMTarget::translateAddend(const Symbol &sym, int64_t addend,
-                                  bool beforeInsertion) const {
+                                   bool beforeInsertion) const {
   const auto *d = dyn_cast<Defined>(&sym);
   if (!d || (!addend && !d->isSection()))
     return addend;
@@ -666,7 +667,8 @@ int64_t AVMTarget::translateAddend(const Symbol &sym, int64_t addend,
   if (it == relaxations.end())
     return addend;
   if (auto offset = getOriginalTargetOffset(*d, addend, it->second))
-    return static_cast<int64_t>(it->second.translate(*offset, beforeInsertion)) -
+    return static_cast<int64_t>(
+               it->second.translate(*offset, beforeInsertion)) -
            static_cast<int64_t>(d->value);
   return addend;
 }
@@ -715,7 +717,8 @@ uint8_t AVMTarget::chooseForm(const InputSection &sec,
 }
 
 void AVMTarget::avoidRepeatedWidening(const InputSection &sec,
-                                     AVMRelaxation &state, AVMEdit &edit) const {
+                                      AVMRelaxation &state,
+                                      AVMEdit &edit) const {
   if (edit.nextSize <= edit.newSize || edit.newSize < edit.minimumSize)
     return;
   const uint8_t form = 1u << edit.newSize;
@@ -733,13 +736,16 @@ void AVMTarget::avoidRepeatedWidening(const InputSection &sec,
   if (edit.kind != AVMRelaxData && target && target->section == &sec) {
     if (auto offset = getOriginalTargetOffset(*target, r.addend, state)) {
       for (auto [i, other] : llvm::enumerate(state.edits)) {
-        if (other.kind == AVMRelaxAlign || other.previousSize <= other.newSize ||
+        if (other.kind == AVMRelaxAlign ||
+            other.previousSize <= other.newSize ||
             other.previousSize <= other.minimumSize)
           continue;
         const uint64_t from =
-            state.predictOffset(edit.offset, i, other.previousSize) + edit.newSize;
+            state.predictOffset(edit.offset, i, other.previousSize) +
+            edit.newSize;
         const uint64_t to = state.predictOffset(*offset, i, other.previousSize);
-        const int64_t disp = static_cast<int64_t>(to) - static_cast<int64_t>(from);
+        const int64_t disp =
+            static_cast<int64_t>(to) - static_cast<int64_t>(from);
         if (isIntN(edit.newSize == Enc::ShortSize ? 8 : 16, disp)) {
           other.minimumSize = other.previousSize;
           other.nextSize = std::max(other.nextSize, other.minimumSize);

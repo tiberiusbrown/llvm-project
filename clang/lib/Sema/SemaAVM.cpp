@@ -1,4 +1,4 @@
-//===--- SemaAVM.cpp - AVM target-specific semantic analysis ------------===//
+//===- SemaAVM.cpp - AVM builtin diagnostics ------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -42,7 +42,8 @@ static bool matchesFormatArg(ASTContext &Ctx, QualType Ty, FormatArg Kind,
   if (!Ptr)
     return false;
   QualType Base = Ptr->getPointeeType();
-  bool Program = Base->isFunctionType() || Ctx.getTargetAddressSpace(Base.getAddressSpace()) == 1;
+  bool Program = Base->isFunctionType() ||
+                 Ctx.getTargetAddressSpace(Base.getAddressSpace()) == 1;
   if (Program !=
       (Kind == FormatArg::ProgramString || Kind == FormatArg::ProgramPointer))
     return false;
@@ -172,7 +173,8 @@ static void checkAVMFormat(Sema &S, const CallExpr *Call, unsigned First) {
       return;
   }
   if (Next < Call->getNumArgs())
-    S.Diag(Call->getArg(Next)->getExprLoc(), diag::warn_printf_data_arg_not_used);
+    S.Diag(Call->getArg(Next)->getExprLoc(),
+           diag::warn_printf_data_arg_not_used);
 }
 } // namespace
 
@@ -199,7 +201,8 @@ bool Sema::CheckAVMBuiltinFunctionCall(unsigned BuiltinID, CallExpr *TheCall) {
     Arg = Converted.get();
     TheCall->setArg(0, Arg);
     const auto *PT = Arg->getType()->getAs<PointerType>();
-    const auto *FT = PT ? PT->getPointeeType()->getAs<FunctionProtoType>() : nullptr;
+    const auto *FT =
+        PT ? PT->getPointeeType()->getAs<FunctionProtoType>() : nullptr;
     Expr::EvalResult Kind;
     if (!FT || !FT->getReturnType()->isVoidType() || FT->getNumParams() ||
         FT->isVariadic() || !TheCall->getArg(1)->EvaluateAsInt(Kind, Context) ||

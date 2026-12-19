@@ -1,4 +1,4 @@
-//===-- AVMSelectionDAGInfo.h - AVM SelectionDAG information -*- C++ -*-===//
+//===- AVMSelectionDAGInfo.h - AVM memory intrinsic lowering ----*- C++ -*-===//
 
 #ifndef LLVM_LIB_TARGET_AVM_AVMSELECTIONDAGINFO_H
 #define LLVM_LIB_TARGET_AVM_AVMSELECTIONDAGINFO_H
@@ -35,4 +35,4 @@ public:
 };
 } // namespace llvm
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_AVMSELECTIONDAGINFO_H

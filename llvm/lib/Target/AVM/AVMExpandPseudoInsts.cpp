@@ -1,4 +1,4 @@
-//===-- AVMExpandPseudoInsts.cpp - Expand AVM semantic pseudos ------------===//
+//===- AVMExpandPseudoInsts.cpp - Expand AVM semantic pseudos -------------===//
 
 #include "AVM.h"
 #include "AVMCostModel.h"

@@ -1,4 +1,4 @@
-//===-- AVMAsmPrinter.cpp - AVM assembly and object emission --------------===//
+//===- AVMAsmPrinter.cpp - AVM assembly and object emission ---------------===//
 
 #include "AVM.h"
 #include "AVMInlineAsmStack.h"
@@ -72,8 +72,7 @@ class AVMAsmPrinter final : public AsmPrinter {
       Flags |= ELF::SHF_GROUP;
     }
     return OutContext.getELFSection(
-        Name, ELF::SHT_PROGBITS, Flags, 0, Group, true,
-        Text.getUniqueID(),
+        Name, ELF::SHT_PROGBITS, Flags, 0, Group, true, Text.getUniqueID(),
         static_cast<const MCSymbolELF *>(Text.getBeginSymbol()));
   }
 
@@ -101,8 +100,8 @@ class AVMAsmPrinter final : public AsmPrinter {
     OutStreamer->pushSection();
     OutStreamer->switchSection(getStackCallsSection());
     OutStreamer->emitSymbolValue(getFunctionBegin(), AVM::ProgramAddressSize);
-    bool Indirect = Call.getOpcode() == AVM::CALLP ||
-                    Call.getOpcode() == AVM::JMPP;
+    bool Indirect =
+        Call.getOpcode() == AVM::CALLP || Call.getOpcode() == AVM::JMPP;
     if (Indirect)
       OutStreamer->emitIntValue(Info->getStackGap(Targets),
                                 AVM::ProgramAddressSize);
@@ -114,7 +113,8 @@ class AVMAsmPrinter final : public AsmPrinter {
                                 AVM::ProgramAddressSize);
     OutStreamer->emitIntValue(Bytes, 2);
     OutStreamer->emitIntValue((Indirect ? AVM::StackCallIndirect : 0) |
-                                 (Tail ? AVM::StackCallTail : 0) | Flags, 1);
+                                  (Tail ? AVM::StackCallTail : 0) | Flags,
+                              1);
     OutStreamer->popSection();
   }
 
@@ -256,8 +256,9 @@ public:
     // version directive and would silently acquire the assembler's ABI.
     if (Version && Version->getValue() == ELF::EF_AVM_ABI_V2 &&
         OutStreamer->getAssemblerPtr()) {
-      static_cast<MCELFStreamer &>(*OutStreamer).getWriter().setELFHeaderEFlags(
-          ELF::EF_AVM_ABI_V2);
+      static_cast<MCELFStreamer &>(*OutStreamer)
+          .getWriter()
+          .setELFHeaderEFlags(ELF::EF_AVM_ABI_V2);
       return;
     }
     OutContext.reportError(SMLoc(),
@@ -276,8 +277,8 @@ public:
 
   // Emits one record per function with landing pads: its start, the call count,
   // then each call's return PC and outgoing argument bytes. The function end is
-  // not yet defined here, so the packer takes it from the function's unwind entry.
-  // The unwinder matches a frame's saved return PC exactly.
+  // not yet defined here, so the packer takes it from the function's unwind
+  // entry. The unwinder matches a frame's saved return PC exactly.
   void emitEHCallRecords() {
     if (EHCalls.empty())
       return;
@@ -300,18 +301,22 @@ public:
     // The raw CRT entry runs at StackTop, without a caller return record. Its
     // finalized frame provides a phase word without any extra static RAM or a
     // global pointer to stack storage. Ordinary frame metadata counts it.
-    for (int FI = Frame.getObjectIndexBegin(); FI < Frame.getObjectIndexEnd(); ++FI) {
+    for (int FI = Frame.getObjectIndexBegin(); FI < Frame.getObjectIndexEnd();
+         ++FI) {
       if (Frame.isDeadObjectIndex(FI))
         continue;
       const AllocaInst *AI = Frame.getObjectAllocation(FI);
       if (!AI || !AI->getMetadata("avm.termination.phase"))
         continue;
-      assert(MF->getName() == "_start" && "termination context outside raw entry");
-      MCSymbol *Phase = OutContext.getOrCreateSymbol("__avm_crt_termination_phase");
+      assert(MF->getName() == "_start" &&
+             "termination context outside raw entry");
+      MCSymbol *Phase =
+          OutContext.getOrCreateSymbol("__avm_crt_termination_phase");
       OutStreamer->emitSymbolAttribute(Phase, MCSA_Global);
       OutStreamer->emitSymbolAttribute(Phase, MCSA_Hidden);
-      OutStreamer->emitAssignment(Phase, MCConstantExpr::create(
-          AVM::StackTop + Frame.getObjectOffset(FI), OutContext));
+      OutStreamer->emitAssignment(
+          Phase, MCConstantExpr::create(
+                     AVM::StackTop + Frame.getObjectOffset(FI), OutContext));
     }
     OutStreamer->pushSection();
     // One group per registration: header (2), candidates (0), or unknown (1).
@@ -459,11 +464,10 @@ public:
     MCInst OutMI;
     Lowering.lower(MI, OutMI);
     AVM_MC::canonicalizeMemoryInstruction(OutMI);
-    // Final control-flow cleanup can turn a frameless CALL; RET into a true
-    // tail JMP. The zero-size marker follows that transfer through the rewrite.
-    bool Tail = PendingStackCall &&
-                (MI->getOpcode() == AVM::RELAX_JMP ||
-                 MI->getOpcode() == AVM::JMPP);
+    // A frameless CALL followed by RET can become a tail JMP. The zero-size
+    // stack marker follows the transfer through final control-flow cleanup.
+    bool Tail = PendingStackCall && (MI->getOpcode() == AVM::RELAX_JMP ||
+                                     MI->getOpcode() == AVM::JMPP);
     unsigned const Bytes = OutgoingBytes;
     if (MI->isCall() || Tail) {
       StackCalls.push_back({OutMI, OutgoingBytes, Tail, TargetSet});

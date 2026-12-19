@@ -1,4 +1,4 @@
-//===-- AVMTargetTransformInfo.cpp - AVM TTI implementation -------------===//
+//===- AVMTargetTransformInfo.cpp - AVM transform costs -------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
@@ -174,7 +174,7 @@ void AVMTTIImpl::getUnrollingPreferences(Loop *L, ScalarEvolution &SE,
   };
 
   UP.MaxIterationsCountToAnalyze =
-    std::max(UP.MaxIterationsCountToAnalyze, 64u);
+      std::max(UP.MaxIterationsCountToAnalyze, 64u);
 
   for (BasicBlock *BB : L->blocks()) {
     for (Instruction &I : *BB) {

@@ -1,4 +1,4 @@
-//===-- AVMExpandSystemServices.cpp - Expand fixed-register services ------===//
+//===- AVMExpandSystemServices.cpp - Expand system services ---------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
@@ -178,10 +178,9 @@ static bool isRegionBarrier(const MachineInstr &MI) {
                       [](const MachineOperand &MO) { return MO.isRegMask(); });
 }
 
-static bool touchesArchitecturalStack(
-    const MachineInstr &MI, const TargetRegisterInfo &TRI) {
-  return MI.readsRegister(AVM::SP, &TRI) ||
-         MI.modifiesRegister(AVM::SP, &TRI);
+static bool touchesArchitecturalStack(const MachineInstr &MI,
+                                      const TargetRegisterInfo &TRI) {
+  return MI.readsRegister(AVM::SP, &TRI) || MI.modifiesRegister(AVM::SP, &TRI);
 }
 
 static bool aliasesAnySaved(const MachineInstr &MI,
@@ -257,9 +256,8 @@ public:
           const bool RegionBarrier = isRegionBarrier(MI);
           const bool StackBoundary = touchesArchitecturalStack(MI, TRI);
 
-          if (!ActiveSaved.empty() &&
-              (RegionBarrier || StackBoundary ||
-              aliasesAnySaved(MI, ActiveSaved, TRI)))
+          if (!ActiveSaved.empty() && (RegionBarrier || StackBoundary ||
+                                       aliasesAnySaved(MI, ActiveSaved, TRI)))
             RestoreSaved(MI.getIterator(), MI.getDebugLoc());
 
           // No architectural PUSH16 save may remain active while an instruction

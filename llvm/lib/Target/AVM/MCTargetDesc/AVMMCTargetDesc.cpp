@@ -1,3 +1,5 @@
+//===- AVMMCTargetDesc.cpp - AVM MC target registration -------------------===//
+
 #include "AVMMCTargetDesc.h"
 #include "AVMInstPrinter.h"
 #include "AVMMCExpr.h"
@@ -25,12 +27,10 @@ void llvm::AVM_MC::canonicalizeMemoryInstruction(MCInst &Inst) {
   // Both parsed assembly and lowered machine instructions pass through here.
   // An explicit zero displacement need not pay for the displaced encoding.
   auto IsUpper = [](unsigned Reg) {
-    return Reg == AVM::R4 || Reg == AVM::R5 || Reg == AVM::R6 ||
-           Reg == AVM::R7;
+    return Reg == AVM::R4 || Reg == AVM::R5 || Reg == AVM::R6 || Reg == AVM::R7;
   };
   auto IsLow = [](unsigned Reg) {
-    return Reg == AVM::R0 || Reg == AVM::R1 || Reg == AVM::R2 ||
-           Reg == AVM::R3;
+    return Reg == AVM::R0 || Reg == AVM::R1 || Reg == AVM::R2 || Reg == AVM::R3;
   };
 
   unsigned Opcode = Inst.getOpcode();
@@ -68,10 +68,8 @@ void llvm::AVM_MC::canonicalizeMemoryInstruction(MCInst &Inst) {
     return;
   }
 
-  bool IsPostLoad = Opcode == AVM::GPLD8U_POST ||
-                    Opcode == AVM::GPLD16_POST;
-  bool IsPostStore = Opcode == AVM::GPST8_POST ||
-                     Opcode == AVM::GPST16_POST;
+  bool IsPostLoad = Opcode == AVM::GPLD8U_POST || Opcode == AVM::GPLD16_POST;
+  bool IsPostStore = Opcode == AVM::GPST8_POST || Opcode == AVM::GPST16_POST;
   if ((IsPostLoad || IsPostStore) && Inst.getNumOperands() == 2 &&
       Inst.getOperand(IsPostLoad ? 1 : 0).isReg() &&
       IsUpper(Inst.getOperand(IsPostLoad ? 1 : 0).getReg())) {
@@ -133,10 +131,17 @@ public:
                           const MCSpecifierExpr &Expr) const override {
     StringRef Name;
     switch (Expr.getSpecifier()) {
-    case AVM::VK_AVM_LO16: Name = "lo16"; break;
-    case AVM::VK_AVM_HI8: Name = "hi8"; break;
-    case AVM::VK_AVM_PROG24: Name = "prog24"; break;
-    default: llvm_unreachable("unknown AVM expression modifier");
+    case AVM::VK_AVM_LO16:
+      Name = "lo16";
+      break;
+    case AVM::VK_AVM_HI8:
+      Name = "hi8";
+      break;
+    case AVM::VK_AVM_PROG24:
+      Name = "prog24";
+      break;
+    default:
+      llvm_unreachable("unknown AVM expression modifier");
     }
     OS << '%' << Name << '(';
     printExpr(OS, *Expr.getSubExpr());
@@ -157,16 +162,23 @@ public:
     if (!AVM::isProgramAddress(Value))
       return false;
     switch (Expr.getSpecifier()) {
-    case AVM::VK_AVM_LO16: Res.setConstant(Value & 0xffff); break;
-    case AVM::VK_AVM_HI8: Res.setConstant((Value >> 16) & 0xff); break;
-    case AVM::VK_AVM_PROG24: break;
-    default: llvm_unreachable("unknown AVM expression modifier");
+    case AVM::VK_AVM_LO16:
+      Res.setConstant(Value & 0xffff);
+      break;
+    case AVM::VK_AVM_HI8:
+      Res.setConstant((Value >> 16) & 0xff);
+      break;
+    case AVM::VK_AVM_PROG24:
+      break;
+    default:
+      llvm_unreachable("unknown AVM expression modifier");
     }
     return true;
   }
 };
 
-static MCAsmInfo *createAVMMCAsmInfo(const MCRegisterInfo &MRI, const Triple &TT,
+static MCAsmInfo *createAVMMCAsmInfo(const MCRegisterInfo &MRI,
+                                     const Triple &TT,
                                      const MCTargetOptions &Options) {
   auto *MAI = new AVMMCAsmInfo(TT, Options);
   // CALL pushes a packed three-byte return address.  CFA denotes the caller's
@@ -192,8 +204,7 @@ static MCRegisterInfo *createAVMMCRegisterInfo(const Triple &) {
 }
 
 static MCSubtargetInfo *createAVMMCSubtargetInfo(const Triple &TT,
-                                                 StringRef CPU,
-                                                 StringRef FS) {
+                                                 StringRef CPU, StringRef FS) {
   StringRef EffectiveCPU = CPU.empty() ? "avm1" : CPU;
   return createAVMMCSubtargetInfoImpl(TT, EffectiveCPU,
                                       "avm-interpreter-32u4-v1", FS);
@@ -201,7 +212,8 @@ static MCSubtargetInfo *createAVMMCSubtargetInfo(const Triple &TT,
 
 class AVMMCInstrAnalysis final : public MCInstrAnalysis {
 public:
-  explicit AVMMCInstrAnalysis(const MCInstrInfo *Info) : MCInstrAnalysis(Info) {}
+  explicit AVMMCInstrAnalysis(const MCInstrInfo *Info)
+      : MCInstrAnalysis(Info) {}
 
   bool evaluateBranch(const MCInst &Inst, uint64_t Addr, uint64_t Size,
                       uint64_t &Target) const override {
@@ -234,8 +246,8 @@ static MCInstPrinter *createAVMMCInstPrinter(const Triple &, unsigned Variant,
   return new AVMInstPrinter(MAI, MII, MRI);
 }
 
-static MCTargetStreamer *createAVMObjectTargetStreamer(MCStreamer &S,
-                                                        const MCSubtargetInfo &) {
+static MCTargetStreamer *
+createAVMObjectTargetStreamer(MCStreamer &S, const MCSubtargetInfo &) {
   return new AVMObjectTargetStreamer(S);
 }
 

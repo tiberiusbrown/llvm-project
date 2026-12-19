@@ -1,4 +1,4 @@
-//===--- AVM.cpp - Implement AVM target feature support ------------------===//
+//===- AVM.cpp - AVM target features --------------------------------------===//
 
 #include "AVM.h"
 #include "clang/Basic/Builtins.h"

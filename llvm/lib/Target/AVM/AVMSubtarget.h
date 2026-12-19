@@ -1,4 +1,4 @@
-//===-- AVMSubtarget.h - AVM subtarget information ------------*- C++ -*-===//
+//===- AVMSubtarget.h - AVM subtarget information ---------------*- C++ -*-===//
 
 #ifndef LLVM_LIB_TARGET_AVM_AVMSUBTARGET_H
 #define LLVM_LIB_TARGET_AVM_AVMSUBTARGET_H
@@ -55,4 +55,4 @@ public:
 };
 } // namespace llvm
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_AVMSUBTARGET_H

@@ -1,3 +1,5 @@
+//===- AVMMCExpr.h - AVM expression modifiers -------------------*- C++ -*-===//
+
 #ifndef LLVM_LIB_TARGET_AVM_MCTARGETDESC_AVMMCEXPR_H
 #define LLVM_LIB_TARGET_AVM_MCTARGETDESC_AVMMCEXPR_H
 
@@ -15,4 +17,4 @@ inline bool isAVMExprKind(uint32_t Kind) {
 }
 } // namespace llvm::AVM
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_MCTARGETDESC_AVMMCEXPR_H

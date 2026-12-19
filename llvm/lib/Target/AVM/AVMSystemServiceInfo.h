@@ -1,4 +1,4 @@
-//===-- AVMSystemServiceInfo.h - AVM system-service metadata ----*- C++ -*-===//
+//===- AVMSystemServiceInfo.h - AVM service descriptors ---------*- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
@@ -10,8 +10,8 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
-#include "llvm/CodeGen/TargetRegisterInfo.h"
 #include "llvm/CodeGen/MachineMemOperand.h"
+#include "llvm/CodeGen/TargetRegisterInfo.h"
 #include "llvm/MC/MCRegister.h"
 
 #include <cstdint>
@@ -97,4 +97,4 @@ int getAVMServiceInputOperandIndex(const AVMSystemServiceInfo &Info,
 
 } // namespace llvm
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_AVMSYSTEMSERVICEINFO_H

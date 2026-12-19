@@ -1,4 +1,4 @@
-//===-- AVMFrameLowering.cpp - AVM frame lowering ------------------------===//
+//===- AVMFrameLowering.cpp - AVM frame lowering --------------------------===//
 
 #include "AVMFrameLowering.h"
 #include "AVM.h"
@@ -90,11 +90,11 @@ void AVMFrameLowering::emitBodyFrameState(
   int64_t PushedOffset = AVM::ReturnAddressSize;
   for (const CalleeSavedInfo &Info : llvm::reverse(MFI.getCalleeSavedInfo())) {
     PushedOffset += 2;
-    emitCFI(MBB, MI, DebugLoc(), TII,
-            MCCFIInstruction::createOffset(
-                nullptr, MRI->getDwarfRegNum(Info.getReg(), true),
-                -PushedOffset),
-            MachineInstr::NoFlags);
+    emitCFI(
+        MBB, MI, DebugLoc(), TII,
+        MCCFIInstruction::createOffset(
+            nullptr, MRI->getDwarfRegNum(Info.getReg(), true), -PushedOffset),
+        MachineInstr::NoFlags);
   }
 }
 
@@ -118,8 +118,8 @@ void AVMFrameLowering::emitReturnFrameState(
 
 bool AVMFrameLowering::hasFPImpl(const MachineFunction &MF) const {
   const MachineFrameInfo &MFI = MF.getFrameInfo();
-  return MF.disableFramePointerElim() ||
-         MFI.isFrameAddressTaken() || MFI.hasVarSizedObjects();
+  return MF.disableFramePointerElim() || MFI.isFrameAddressTaken() ||
+         MFI.hasVarSizedObjects();
 }
 
 void AVMFrameLowering::emitPrologue(MachineFunction &MF,
@@ -130,9 +130,9 @@ void AVMFrameLowering::emitPrologue(MachineFunction &MF,
   // This local check does not include callers, call arguments or return
   // records. LLD checks concrete whole-program paths after code generation.
   if (StackSize > AVM::StackLimit) {
-    MF.getFunction().getContext().diagnose(DiagnosticInfoResourceLimit(
-      MF.getFunction(), "AVM stack frame size", StackSize,
-      AVM::StackLimit, DS_Error));
+    MF.getFunction().getContext().diagnose(
+        DiagnosticInfoResourceLimit(MF.getFunction(), "AVM stack frame size",
+                                    StackSize, AVM::StackLimit, DS_Error));
   }
   const AVMInstrInfo &TII = *MF.getSubtarget<AVMSubtarget>().getInstrInfo();
   const MCRegisterInfo *MRI = MF.getContext().getRegisterInfo();
@@ -200,7 +200,8 @@ void AVMFrameLowering::emitEpilogue(MachineFunction &MF,
   int64_t CFAOffset = getCFAOffset(MFI.getStackSize());
   emitSPAdjustment(MBB, MI, DL, TII,
                    static_cast<int64_t>(MFI.getStackSize() - CalleeSavedSize),
-                   MachineInstr::FrameDestroy, hasFP(MF) ? nullptr : &CFAOffset);
+                   MachineInstr::FrameDestroy,
+                   hasFP(MF) ? nullptr : &CFAOffset);
   if (hasFP(MF)) {
     CFAOffset = getCFAOffset(CalleeSavedSize);
     emitCFI(MBB, MI, DL, TII,
@@ -208,9 +209,9 @@ void AVMFrameLowering::emitEpilogue(MachineFunction &MF,
                 nullptr, MRI->getDwarfRegNum(AVM::SP, true), CFAOffset),
             MachineInstr::FrameDestroy);
   }
-  for (auto Pop = FirstPop;
-       Pop != MBB.end() && Pop->getOpcode() == AVM::POP16 &&
-       Pop->getFlag(MachineInstr::FrameDestroy);) {
+  for (auto Pop = FirstPop; Pop != MBB.end() &&
+                            Pop->getOpcode() == AVM::POP16 &&
+                            Pop->getFlag(MachineInstr::FrameDestroy);) {
     Register Restored = Pop->getOperand(0).getReg();
     ++Pop;
     CFAOffset -= 2;
@@ -358,10 +359,10 @@ void AVMFrameLowering::orderFrameObjects(
       Register Reg = MI.getOperand(IsLoad ? 0 : 2).getReg();
       if (IsPair) {
         Uses[FI] += Frequency * (AVM::UpperGPR16RegClass.contains(
-                        TRI.getSubReg(Reg, AVM::sub_lo16)) +
-                    (Displacement <= 13 &&
-                     AVM::UpperGPR16RegClass.contains(
-                         TRI.getSubReg(Reg, AVM::sub_hi16))));
+                                     TRI.getSubReg(Reg, AVM::sub_lo16)) +
+                                 (Displacement <= 13 &&
+                                  AVM::UpperGPR16RegClass.contains(
+                                      TRI.getSubReg(Reg, AVM::sub_hi16))));
       } else if (AVM::UpperGPR16RegClass.contains(Reg)) {
         Uses[FI] += Frequency;
       }

@@ -1,4 +1,4 @@
-//===-- AVMTargetMachine.h - AVM target machine ----------------*- C++ -*-===//
+//===- AVMTargetMachine.h - AVM target machine ------------------*- C++ -*-===//
 
 #ifndef LLVM_LIB_TARGET_AVM_AVMTARGETMACHINE_H
 #define LLVM_LIB_TARGET_AVM_AVMTARGETMACHINE_H
@@ -32,4 +32,4 @@ public:
 };
 } // namespace llvm
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_AVMTARGETMACHINE_H

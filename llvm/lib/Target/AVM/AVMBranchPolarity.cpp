@@ -1,4 +1,4 @@
-//===-- AVMBranchPolarity.cpp - Choose AVM branch polarity ---------------===//
+//===- AVMBranchPolarity.cpp - Choose AVM branch polarity -----------------===//
 
 #include "AVM.h"
 #include "AVMCostModel.h"

@@ -1,11 +1,11 @@
-//===-- AVMSelectionDAGInfo.cpp - AVM SelectionDAG information -----------===//
+//===- AVMSelectionDAGInfo.cpp - AVM memory intrinsic lowering ------------===//
 
 #include "AVMSelectionDAGInfo.h"
 #include "AVM.h"
 #include "AVMISelLowering.h"
 #include "AVMInstrInfo.h"
-#include "AVMSystemServiceInfo.h"
 #include "AVMSubtarget.h"
+#include "AVMSystemServiceInfo.h"
 #include "llvm/BinaryFormat/AVM.h"
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/SelectionDAG.h"
@@ -41,12 +41,13 @@ SDValue llvm::stripProgramPointerNormalization(SDValue Value) {
 
 namespace {
 
-static SDValue
-emitCopyOrMoveService(unsigned Opcode, SelectionDAG &DAG, const SDLoc &DL,
-                      SDValue Chain, SDValue Dst, SDValue Src, SDValue Size,
-                      Align DstAlign, Align SrcAlign,
-                      MachinePointerInfo DstPtrInfo,
-                      MachinePointerInfo SrcPtrInfo, const AAMDNodes &AAInfo) {
+static SDValue emitCopyOrMoveService(unsigned Opcode, SelectionDAG &DAG,
+                                     const SDLoc &DL, SDValue Chain,
+                                     SDValue Dst, SDValue Src, SDValue Size,
+                                     Align DstAlign, Align SrcAlign,
+                                     MachinePointerInfo DstPtrInfo,
+                                     MachinePointerInfo SrcPtrInfo,
+                                     const AAMDNodes &AAInfo) {
   const AVMSystemServiceInfo &Info = getRequiredAVMSystemServiceInfo(Opcode);
   MachineFunction &MF = DAG.getMachineFunction();
   SDValue LogicalOps[] = {Dst, Src, Size};

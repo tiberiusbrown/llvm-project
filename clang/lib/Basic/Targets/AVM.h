@@ -1,4 +1,4 @@
-//===--- AVM.h - Declare AVM target feature support ------------*- C++ -*-===//
+//===- AVM.h - AVM target features ------------------------------*- C++ -*-===//
 
 #ifndef LLVM_CLANG_LIB_BASIC_TARGETS_AVM_H
 #define LLVM_CLANG_LIB_BASIC_TARGETS_AVM_H
@@ -201,4 +201,4 @@ public:
 } // namespace targets
 } // namespace clang
 
-#endif
+#endif // LLVM_CLANG_LIB_BASIC_TARGETS_AVM_H

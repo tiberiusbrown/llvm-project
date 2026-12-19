@@ -1,4 +1,4 @@
-//===-- AVMTargetMachine.cpp - AVM target machine ------------------------===//
+//===- AVMTargetMachine.cpp - AVM target machine --------------------------===//
 
 #include "AVMTargetMachine.h"
 #include "AVM.h"
@@ -57,8 +57,8 @@ AVMTargetMachine::AVMTargetMachine(const Target &T, const Triple &TT,
                                    std::optional<Reloc::Model>,
                                    std::optional<CodeModel::Model>,
                                    CodeGenOptLevel OL, bool)
-    : CodeGenTargetMachineImpl(T, TT, CPU, FS, Options,
-                               Reloc::Static, CodeModel::Large, OL),
+    : CodeGenTargetMachineImpl(T, TT, CPU, FS, Options, Reloc::Static,
+                               CodeModel::Large, OL),
       TLOF(std::make_unique<AVMTargetObjectFile>()) {
   // Safety metadata is part of the AVM ABI, including LTO code generation.
   this->Options.EmitStackSizeSection = true;
@@ -84,7 +84,7 @@ AVMTargetMachine::getSubtargetImpl(const Function &F) const {
   if (CPU.empty())
     CPU = "avm1";
   std::string TuneCPU = TuneAttr.isValid() ? TuneAttr.getValueAsString().str()
-                                          : "avm-interpreter-32u4-v1";
+                                           : "avm-interpreter-32u4-v1";
   if (TuneCPU.empty())
     TuneCPU = "avm-interpreter-32u4-v1";
   std::string FS =
@@ -101,16 +101,17 @@ AVMTargetMachine::getSubtargetImpl(const Function &F) const {
 }
 
 namespace {
-// GlobalMerge's legacy FunctionPass runs in doInitialization(), before loop
-// strength reduction regardless of its pipeline position. Run its module
-// implementation here instead: merging must expose relative addresses to
-// selection without changing generic loop induction-variable selection.
+// Run global merging after generic loop strength reduction, so induction
+// variable selection sees the original globals and instruction selection sees
+// their shared layout. The legacy GlobalMerge FunctionPass merges globals in
+// doInitialization(), which runs before loop strength reduction.
 class AVMGlobalMerge : public ModulePass {
   const AVMTargetMachine &TM;
 
 public:
   static char ID;
-  explicit AVMGlobalMerge(const AVMTargetMachine &TM) : ModulePass(ID), TM(TM) {}
+  explicit AVMGlobalMerge(const AVMTargetMachine &TM)
+      : ModulePass(ID), TM(TM) {}
 
   bool runOnModule(Module &M) override {
     GlobalMergeOptions Options;
@@ -124,12 +125,9 @@ public:
 };
 char AVMGlobalMerge::ID;
 
-// DeadMachineInstructionElim requires SSA form because it was written for the
-// pre-allocation pipeline, where virtual registers may have several defs.
-// AVM runs it after register allocation, where no virtual registers remain
-// and it only tracks the liveness of physical registers, so the requirement
-// does not apply. Builds with assertions check the declared property anyway
-// and reject every function. State the property around that one pass.
+// The legacy DeadMachineInstructionElim pass requires IsSSA. After allocation
+// there are no virtual registers, so elimination uses physical-register
+// liveness. Set IsSSA only while running that pass.
 class AVMDeclareSSA final : public MachineFunctionPass {
   bool SSA;
 
@@ -160,6 +158,8 @@ public:
     TargetPassConfig::addIRPasses();
 
     if (getOptLevel() != CodeGenOptLevel::None) {
+      // Specialize local aggregate calls before SelectionDAG lowers byval
+      // arguments to outgoing copies.
       addPass(createAVMAggregateReturnsPass());
       addPass(createAVMAggregateArgumentsPass());
       addPass(createAVMProgramMemoryWideningPass());
@@ -167,13 +167,16 @@ public:
       addPass(createAVMConstantInitializersPass());
     }
 
-    // Calls the sized runtime helpers for eight-byte atomics before AtomicExpand can expand
-    // them through generic helpers. Runs at every optimization level, because -O0 frames
-    // are the reason for it.
+    // Back over-aligned objects with byte-aligned storage and align their
+    // addresses explicitly because the incoming stack can be byte-aligned.
     addPass(createAVMStackObjectAlignmentPass());
+    // Select the sized helpers for byte-aligned eight-byte atomics before
+    // AtomicExpand can introduce generic calls or retry loops. Those expansions
+    // can require large frames at -O0.
     addPass(createAVMAtomicLibcallsPass());
     addPass(createAtomicExpandLegacyPass());
-    // Runs at every optimization level: unoptimized _BitInt shifts need it too.
+    // Widen odd-width operations that SelectionDAG cannot reliably legalize,
+    // including _BitInt shifts at -O0.
     addPass(createAVMWidenOddIntegersPass());
     addPass(createAVMStackTargetsPass());
   }
@@ -184,14 +187,12 @@ public:
   }
 
   bool addPreISel() override {
-    // Give co-used local data a known relative layout before DAG address
-    // selection. The selector can then cost a shared base against independent
-    // pointers, including the slower displaced loads. Keep each merged object
-    // within the positive displacement window and preserve external symbols.
     if (getOptLevel() != CodeGenOptLevel::None) {
+      // Keep merged local objects within reach of one base address and leave
+      // external symbols alone.
       addPass(new AVMGlobalMerge(getTM<AVMTargetMachine>()));
-      // Now a known common object can replace a scalar index with one
-      // unit-stride pointer, including its exit test, without adding an IV.
+      // With a shared base, the pointer can replace the loop index in both
+      // address calculations and the exit test.
       addPass(createAVMUnitStrideLoopsPass());
     }
     return false;
@@ -199,16 +200,21 @@ public:
 
   void addCodeGenPrepare() override {
     TargetPassConfig::addCodeGenPrepare();
-    // Preserve native byte representations after CodeGenPrepare has made its
-    // placement decisions, but before DAG legalization loses their facts.
+    // After CodeGenPrepare, express PHI webs of zero-extended bytes as native
+    // i16 values before SelectionDAG legalization.
     if (getOptLevel() != CodeGenOptLevel::None)
       addPass(createAVMBytePHIsPass());
+    // Keep loop pointer increments next to their loads for DAG postincrement
+    // matching, and expose byte operand ranges to instruction selection.
     if (getOptLevel() != CodeGenOptLevel::None)
       addPass(createAVMLoopStrengthReducePass());
   }
 
   void addPreRegAlloc() override {
+    // Localize fixed floating-point operands before service regions introduce
+    // their own values constrained to singleton register classes.
     addPass(createAVMFixedFloatRegsPass());
+    // Prove boolean recurrences while machine SSA still exposes the PHI webs.
     if (getOptLevel() != CodeGenOptLevel::None)
       addPass(createAVMCanonicalizeBooleansPass());
     addPass(createAVMSystemServiceRegionsPass());
@@ -233,9 +239,15 @@ public:
   void addPreEmitPass() override {
     if (getOptLevel() != CodeGenOptLevel::None)
       addPass(createAVMTailDuplicationPass(getOptLevel()));
+    // Choose branch polarity for the CFG after any tail duplication.
     addPass(createAVMBranchPolarityPass());
+    // Resolve service register moves using physical liveness. The general
+    // pseudo expander can then emit services whose operands are already in ABI
+    // registers.
     addPass(createAVMExpandSystemServicesPass());
     addPass(createAVMExpandPseudoPass());
+    // Address reuse and the peepholes match expanded instructions. Run dead
+    // instruction elimination afterward to remove unused address setup.
     if (getOptLevel() != CodeGenOptLevel::None)
       addPass(createAVMAddressReusePass());
     if (getOptLevel() != CodeGenOptLevel::None)
@@ -243,6 +255,7 @@ public:
     addPass(new AVMDeclareSSA(true));
     addPass(&DeadMachineInstructionElimID);
     addPass(new AVMDeclareSSA(false));
+    // Fold transfers and repair CFI once dead code has been removed.
     addPass(createAVMFinalControlFlowPass());
   }
 };

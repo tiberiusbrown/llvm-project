@@ -1,21 +1,23 @@
-#include "MCTargetDesc/AVMMCTargetDesc.h"
+//===- AVMAsmParser.cpp - AVM assembly parser -----------------------------===//
+
 #include "MCTargetDesc/AVMMCExpr.h"
+#include "MCTargetDesc/AVMMCTargetDesc.h"
 #include "TargetInfo/AVMTargetInfo.h"
-#include "llvm/ADT/StringSwitch.h"
 #include "llvm/ADT/APFloat.h"
+#include "llvm/ADT/StringSwitch.h"
 #include "llvm/BinaryFormat/AVM.h"
-#include "llvm/Support/Error.h"
 #include "llvm/MC/MCExpr.h"
-#include "llvm/MC/MCSectionELF.h"
 #include "llvm/MC/MCInst.h"
 #include "llvm/MC/MCParser/AsmLexer.h"
 #include "llvm/MC/MCParser/MCAsmParser.h"
 #include "llvm/MC/MCParser/MCParsedAsmOperand.h"
 #include "llvm/MC/MCParser/MCTargetAsmParser.h"
+#include "llvm/MC/MCSectionELF.h"
 #include "llvm/MC/MCStreamer.h"
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/Casting.h"
 #include "llvm/Support/Compiler.h"
+#include "llvm/Support/Error.h"
 #include <memory>
 #include <optional>
 #include <string>
@@ -88,15 +90,25 @@ class AVMAsmParser final : public MCTargetAsmParser {
       return error(Tok.getLoc(), "expected AVM register");
 
     Reg = StringSwitch<MCRegister>(Tok.getIdentifier().lower())
-              .Case("r0", AVM::R0).Case("r1", AVM::R1)
-              .Case("r2", AVM::R2).Case("r3", AVM::R3)
-              .Case("r4", AVM::R4).Case("r5", AVM::R5)
-              .Case("r6", AVM::R6).Case("r7", AVM::R7)
-              .Case("c0", AVM::R4).Case("c1", AVM::R5)
-              .Case("c2", AVM::R6).Case("c3", AVM::R7)
-              .Case("q0", AVM::R0R1).Case("q1", AVM::R2R3)
-              .Case("q2", AVM::R4R5).Case("q3", AVM::R6R7)
-              .Case("sp", AVM::SP).Case("pc", AVM::PC).Case("cc", AVM::CC)
+              .Case("r0", AVM::R0)
+              .Case("r1", AVM::R1)
+              .Case("r2", AVM::R2)
+              .Case("r3", AVM::R3)
+              .Case("r4", AVM::R4)
+              .Case("r5", AVM::R5)
+              .Case("r6", AVM::R6)
+              .Case("r7", AVM::R7)
+              .Case("c0", AVM::R4)
+              .Case("c1", AVM::R5)
+              .Case("c2", AVM::R6)
+              .Case("c3", AVM::R7)
+              .Case("q0", AVM::R0R1)
+              .Case("q1", AVM::R2R3)
+              .Case("q2", AVM::R4R5)
+              .Case("q3", AVM::R6R7)
+              .Case("sp", AVM::SP)
+              .Case("pc", AVM::PC)
+              .Case("cc", AVM::CC)
               .Default(MCRegister());
     if (!Reg)
       return error(Tok.getLoc(), "unknown AVM register");
@@ -139,7 +151,8 @@ class AVMAsmParser final : public MCTargetAsmParser {
     const auto *Spec = dyn_cast<MCSpecifierExpr>(Expr);
     const unsigned Required = Bits == 16 ? AVM::VK_AVM_LO16 : AVM::VK_AVM_HI8;
     if (Spec && Spec->getSpecifier() != Required)
-      return error(ExprLoc, "incompatible AVM expression modifier for immediate width");
+      return error(ExprLoc,
+                   "incompatible AVM expression modifier for immediate width");
     if (Bits == 8 && !Spec)
       return error(ExprLoc, "immediate expression must be fully resolvable");
     return false;
@@ -147,17 +160,30 @@ class AVMAsmParser final : public MCTargetAsmParser {
 
   static bool isArchitecturalRegisterIdentifier(StringRef Identifier) {
     return StringSwitch<bool>(Identifier.lower())
-        .Case("r0", true).Case("r1", true).Case("r2", true).Case("r3", true)
-        .Case("r4", true).Case("r5", true).Case("r6", true).Case("r7", true)
-        .Case("c0", true).Case("c1", true).Case("c2", true).Case("c3", true)
-        .Case("q0", true).Case("q1", true).Case("q2", true).Case("q3", true)
-        .Case("sp", true).Case("pc", true).Case("cc", true)
+        .Case("r0", true)
+        .Case("r1", true)
+        .Case("r2", true)
+        .Case("r3", true)
+        .Case("r4", true)
+        .Case("r5", true)
+        .Case("r6", true)
+        .Case("r7", true)
+        .Case("c0", true)
+        .Case("c1", true)
+        .Case("c2", true)
+        .Case("c3", true)
+        .Case("q0", true)
+        .Case("q1", true)
+        .Case("q2", true)
+        .Case("q3", true)
+        .Case("sp", true)
+        .Case("pc", true)
+        .Case("cc", true)
         .Default(false);
   }
 
-  bool finishInstruction(MCInst &&Inst, SMLoc EndLoc,
-                         OperandVector &Operands, StringRef Name,
-                         SMLoc NameLoc) {
+  bool finishInstruction(MCInst &&Inst, SMLoc EndLoc, OperandVector &Operands,
+                         StringRef Name, SMLoc NameLoc) {
     if (Parser.parseEOL("unexpected token after AVM instruction"))
       return true;
     Inst.setLoc(NameLoc);
@@ -190,7 +216,8 @@ class AVMAsmParser final : public MCTargetAsmParser {
     Inst.setOpcode(Opcode);
     if (Expr->evaluateAsAbsolute(Value)) {
       if (Value < -32768 || Value > 32767)
-        return error(ExprLoc, "relative displacement is out of signed 16-bit range");
+        return error(ExprLoc,
+                     "relative displacement is out of signed 16-bit range");
       Inst.addOperand(MCOperand::createImm(Value));
     } else {
       Inst.addOperand(MCOperand::createExpr(Expr));
@@ -204,8 +231,10 @@ class AVMAsmParser final : public MCTargetAsmParser {
     if (!Tok.is(AsmToken::Identifier))
       return error(Tok.getLoc(), "expected program pair q0-q3");
     Reg = StringSwitch<MCRegister>(Tok.getIdentifier().lower())
-              .Case("q0", AVM::R0R1).Case("q1", AVM::R2R3)
-              .Case("q2", AVM::R4R5).Case("q3", AVM::R6R7)
+              .Case("q0", AVM::R0R1)
+              .Case("q1", AVM::R2R3)
+              .Case("q2", AVM::R4R5)
+              .Case("q3", AVM::R6R7)
               .Default(MCRegister());
     if (!Reg)
       return error(Tok.getLoc(), "expected program pair q0-q3");
@@ -265,12 +294,14 @@ class AVMAsmParser final : public MCTargetAsmParser {
     Inst.setOpcode(Opcode);
     if (Expr->evaluateAsAbsolute(Value)) {
       if (Value < -128 || Value > 127)
-        return error(ExprLoc, "relative displacement is out of signed 8-bit range");
+        return error(ExprLoc,
+                     "relative displacement is out of signed 8-bit range");
       Inst.addOperand(MCOperand::createImm(Value));
     } else if (AllowSymbol) {
       Inst.addOperand(MCOperand::createExpr(Expr));
     } else {
-      return error(ExprLoc, "symbolic call is deferred to relaxable pseudo support");
+      return error(ExprLoc,
+                   "symbolic call is deferred to relaxable pseudo support");
     }
     return finishInstruction(std::move(Inst), Parser.getTok().getLoc(),
                              Operands, Name, NameLoc);
@@ -289,7 +320,8 @@ class AVMAsmParser final : public MCTargetAsmParser {
     int64_t Value = 0;
     if (Expr->evaluateAsAbsolute(Value))
       return error(ExprLoc, Twine("relaxable '") + Name +
-                                "' requires a symbolic target; use the exact control-transfer mnemonic for constants");
+                                "' requires a symbolic target; use the exact "
+                                "control-transfer mnemonic for constants");
     MCInst Inst;
     Inst.setOpcode(Opcode);
     Inst.addOperand(MCOperand::createExpr(Expr));
@@ -303,8 +335,8 @@ class AVMAsmParser final : public MCTargetAsmParser {
       StringRef Identifier = Parser.getTok().getIdentifier();
       std::optional<int64_t> Service =
           StringSwitch<std::optional<int64_t>>(Identifier.lower())
-#define AVM_SYS_DEF(ID, AsmName, PseudoKind, Pseudo, IntrinsicKind,          \
-                    Intrinsic, CostKind, Cost)                               \
+#define AVM_SYS_DEF(ID, AsmName, PseudoKind, Pseudo, IntrinsicKind, Intrinsic, \
+                    CostKind, Cost)                                            \
   .Case(#AsmName, ID)
 #include "AVMSystemCalls.inc"
               .Default(std::nullopt);
@@ -360,9 +392,7 @@ class AVMAsmParser final : public MCTargetAsmParser {
                : error(Loc, "expected cold register r0-r3");
   }
 
-  bool parseAbsoluteDataReg(MCRegister &Reg) {
-    return parseStackReg(Reg);
-  }
+  bool parseAbsoluteDataReg(MCRegister &Reg) { return parseStackReg(Reg); }
 
   bool parseAbsoluteDataAddress(const MCExpr *&Expr, SMLoc &ExprLoc) {
     if (!Parser.getTok().is(AsmToken::LBrac))
@@ -383,8 +413,7 @@ class AVMAsmParser final : public MCTargetAsmParser {
   }
 
   bool parseAbsoluteDataInstruction(unsigned Opcode, unsigned PagedOpcode,
-                                    bool IsStore,
-                                    StringRef Name, SMLoc NameLoc,
+                                    bool IsStore, StringRef Name, SMLoc NameLoc,
                                     OperandVector &Operands) {
     MCRegister Reg;
     const MCExpr *Expr = nullptr;
@@ -446,13 +475,14 @@ class AVMAsmParser final : public MCTargetAsmParser {
       addExpr(Inst, Expr);
       return finishInstruction(std::move(Inst), Parser.getTok().getLoc(),
                                Operands, Name, NameLoc);
-    } else if (Parser.parseExpression(Expr)) return true;
+    } else if (Parser.parseExpression(Expr))
+      return true;
     int64_t Value = 0;
     if (!Expr->evaluateAsAbsolute(Value))
       return error(ExprLoc, "immediate expression must be fully resolvable");
     const int64_t Min = IsSigned ? -(int64_t(1) << (Bits - 1)) : 0;
-    const int64_t Max = IsSigned ? (int64_t(1) << (Bits - 1)) - 1
-                                 : (int64_t(1) << Bits) - 1;
+    const int64_t Max =
+        IsSigned ? (int64_t(1) << (Bits - 1)) - 1 : (int64_t(1) << Bits) - 1;
     if (Value < Min || Value > Max)
       return error(ExprLoc, "immediate is out of range");
     MCInst Inst;
@@ -465,10 +495,12 @@ class AVMAsmParser final : public MCTargetAsmParser {
 
   bool parseSPMemory(unsigned &Offset) {
     if (!Parser.getTok().is(AsmToken::LBrac))
-      return error(Parser.getTok().getLoc(), "expected stack memory operand '[sp+u8]'");
+      return error(Parser.getTok().getLoc(),
+                   "expected stack memory operand '[sp+u8]'");
     Parser.Lex();
     const AsmToken &Tok = Parser.getTok();
-    if (!Tok.is(AsmToken::Identifier) || !Tok.getIdentifier().equals_insensitive("sp"))
+    if (!Tok.is(AsmToken::Identifier) ||
+        !Tok.getIdentifier().equals_insensitive("sp"))
       return error(Tok.getLoc(), "expected stack pointer 'sp'");
     Parser.Lex();
     if (!Parser.getTok().is(AsmToken::Plus))
@@ -496,7 +528,8 @@ class AVMAsmParser final : public MCTargetAsmParser {
     const bool IsCompact = isCompactRegister(Reg);
     if (IsCompact) {
       if (Offset > 15)
-        return error(NameLoc, "compact stack offset is out of unsigned 4-bit range");
+        return error(NameLoc,
+                     "compact stack offset is out of unsigned 4-bit range");
       Inst.setOpcode(AVM::STSP8_COMPACT);
     } else {
       Inst.setOpcode(AVM::STSP8);
@@ -519,8 +552,8 @@ class AVMAsmParser final : public MCTargetAsmParser {
     Inst.setOpcode(AVM::LEASP);
     Inst.addOperand(MCOperand::createReg(Reg));
     Inst.addOperand(MCOperand::createImm(Value));
-    return finishInstruction(std::move(Inst), Parser.getTok().getLoc(), Operands,
-                             Name, NameLoc);
+    return finishInstruction(std::move(Inst), Parser.getTok().getLoc(),
+                             Operands, Name, NameLoc);
   }
 
   bool parseSPMemoryInstruction(unsigned Opcode, bool IsStore, StringRef Name,
@@ -541,12 +574,11 @@ class AVMAsmParser final : public MCTargetAsmParser {
     Inst.addOperand(MCOperand::createReg(Reg));
     if (!IsStore)
       Inst.addOperand(MCOperand::createImm(Offset));
-    return finishInstruction(std::move(Inst), Parser.getTok().getLoc(), Operands,
-                             Name, NameLoc);
+    return finishInstruction(std::move(Inst), Parser.getTok().getLoc(),
+                             Operands, Name, NameLoc);
   }
 
-  bool parseLDSP8U(StringRef Name, SMLoc NameLoc,
-                   OperandVector &Operands) {
+  bool parseLDSP8U(StringRef Name, SMLoc NameLoc, OperandVector &Operands) {
     MCRegister Reg;
     unsigned Offset = 0;
     if (parseStackReg(Reg) || Parser.parseComma() || parseSPMemory(Offset))
@@ -618,7 +650,8 @@ class AVMAsmParser final : public MCTargetAsmParser {
 
   bool parseCompactMemory(MCRegister &Reg) {
     if (!Parser.getTok().is(AsmToken::LBrac))
-      return error(Parser.getTok().getLoc(), "expected compact memory operand '[r4-r7]'");
+      return error(Parser.getTok().getLoc(),
+                   "expected compact memory operand '[r4-r7]'");
     Parser.Lex();
     if (parseCompactReg(Reg))
       return true;
@@ -634,25 +667,39 @@ class AVMAsmParser final : public MCTargetAsmParser {
 
   static std::optional<unsigned> scalarRegisterIndex(MCRegister Reg) {
     switch (Reg.id()) {
-    case AVM::R0: return 0;
-    case AVM::R1: return 1;
-    case AVM::R2: return 2;
-    case AVM::R3: return 3;
-    case AVM::R4: return 4;
-    case AVM::R5: return 5;
-    case AVM::R6: return 6;
-    case AVM::R7: return 7;
-    default: return std::nullopt;
+    case AVM::R0:
+      return 0;
+    case AVM::R1:
+      return 1;
+    case AVM::R2:
+      return 2;
+    case AVM::R3:
+      return 3;
+    case AVM::R4:
+      return 4;
+    case AVM::R5:
+      return 5;
+    case AVM::R6:
+      return 6;
+    case AVM::R7:
+      return 7;
+    default:
+      return std::nullopt;
     }
   }
 
   static std::optional<unsigned> programPairIndex(MCRegister Reg) {
     switch (Reg.id()) {
-    case AVM::R0R1: return 0;
-    case AVM::R2R3: return 1;
-    case AVM::R4R5: return 2;
-    case AVM::R6R7: return 3;
-    default: return std::nullopt;
+    case AVM::R0R1:
+      return 0;
+    case AVM::R2R3:
+      return 1;
+    case AVM::R4R5:
+      return 2;
+    case AVM::R6R7:
+      return 3;
+    default:
+      return std::nullopt;
     }
   }
 
@@ -690,14 +737,16 @@ class AVMAsmParser final : public MCTargetAsmParser {
     if (PostIncrement) {
       if (IsPair) {
         if (Destination == Address)
-          return error(NameLoc,
-                       "postincrement destination must not overlap address pair");
+          return error(
+              NameLoc,
+              "postincrement destination must not overlap address pair");
       } else {
         const auto Data = scalarRegisterIndex(Destination);
         const auto Pair = programPairIndex(Address);
         if (!Data || !Pair || *Data / 2 == *Pair)
-          return error(NameLoc,
-                       "postincrement destination must not overlap address pair");
+          return error(
+              NameLoc,
+              "postincrement destination must not overlap address pair");
       }
     }
 
@@ -727,8 +776,7 @@ class AVMAsmParser final : public MCTargetAsmParser {
   }
 
   bool parseCold32(unsigned Opcode, bool IsStore, bool IsCompare,
-                   StringRef Name, SMLoc NameLoc,
-                   OperandVector &Operands) {
+                   StringRef Name, SMLoc NameLoc, OperandVector &Operands) {
     MCRegister First, Second;
     if (IsCompare) {
       if (parseProgramPair(First) || Parser.parseComma() ||
@@ -768,9 +816,7 @@ class AVMAsmParser final : public MCTargetAsmParser {
                              Operands, Name, NameLoc);
   }
 
-  bool parseFullReg(MCRegister &Reg) {
-    return parseStackReg(Reg);
-  }
+  bool parseFullReg(MCRegister &Reg) { return parseStackReg(Reg); }
 
   bool parseRegisterPair(unsigned CompactOpcode, unsigned FullOpcode,
                          StringRef Name, SMLoc NameLoc,
@@ -780,8 +826,7 @@ class AVMAsmParser final : public MCTargetAsmParser {
         parseFullReg(Source))
       return true;
     MCInst Inst;
-    Inst.setOpcode(isCompactRegister(Destination) &&
-                           isCompactRegister(Source)
+    Inst.setOpcode(isCompactRegister(Destination) && isCompactRegister(Source)
                        ? CompactOpcode
                        : FullOpcode);
     Inst.addOperand(MCOperand::createReg(Destination));
@@ -831,7 +876,7 @@ class AVMAsmParser final : public MCTargetAsmParser {
   }
 
   bool parseF7PairArithmetic(unsigned Opcode, StringRef Name, SMLoc NameLoc,
-                              OperandVector &Operands) {
+                             OperandVector &Operands) {
     MCRegister Destination, Source;
     if (parseProgramPair(Destination) || Parser.parseComma() ||
         parseProgramPair(Source))
@@ -876,17 +921,22 @@ class AVMAsmParser final : public MCTargetAsmParser {
       int64_t Bits = 0;
       if (ValueTok.is(AsmToken::Real) || ValueTok.is(AsmToken::Identifier)) {
         const bool Negative = Tok.is(AsmToken::Minus);
-        if (HasSign) Parser.Lex();
+        if (HasSign)
+          Parser.Lex();
         StringRef Literal = Parser.getTok().getString();
         APFloat Value(APFloat::IEEEsingle());
-        if (Literal.equals_insensitive("inf") || Literal.equals_insensitive("infinity"))
+        if (Literal.equals_insensitive("inf") ||
+            Literal.equals_insensitive("infinity"))
           Value = APFloat::getInf(APFloat::IEEEsingle());
         else if (Literal.equals_insensitive("nan"))
           Value = APFloat::getNaN(APFloat::IEEEsingle());
-        else if (errorToBool(Value.convertFromString(Literal,
-                              APFloat::rmNearestTiesToEven).takeError()))
+        else if (errorToBool(Value
+                                 .convertFromString(
+                                     Literal, APFloat::rmNearestTiesToEven)
+                                 .takeError()))
           return error(Parser.getTok().getLoc(), "invalid fpoly float literal");
-        if (Negative) Value.changeSign();
+        if (Negative)
+          Value.changeSign();
         Bits = Value.bitcastToAPInt().getZExtValue();
         Parser.Lex();
       } else {
@@ -898,7 +948,8 @@ class AVMAsmParser final : public MCTargetAsmParser {
       Inst.addOperand(MCOperand::createImm(Bits));
     }
     if (Inst.getNumOperands() != 1 && Inst.getNumOperands() != Count + 1)
-      return error(NameLoc, "fpoly coefficient count does not match inline data");
+      return error(NameLoc,
+                   "fpoly coefficient count does not match inline data");
     return finishInstruction(std::move(Inst), Parser.getTok().getLoc(),
                              Operands, Name, NameLoc);
   }
@@ -968,7 +1019,7 @@ class AVMAsmParser final : public MCTargetAsmParser {
   }
 
   bool parseConditionalMove(unsigned Opcode, StringRef Name, SMLoc NameLoc,
-                             OperandVector &Operands) {
+                            OperandVector &Operands) {
     MCRegister Destination, Source;
     if (parseFullReg(Destination) || Parser.parseComma() ||
         parseFullReg(Source))
@@ -1003,14 +1054,15 @@ class AVMAsmParser final : public MCTargetAsmParser {
                                Operands, Name, NameLoc);
     }
     ExprLoc = Parser.getTok().getLoc();
-    if (Parser.parseExpression(Expr)) return true;
+    if (Parser.parseExpression(Expr))
+      return true;
     int64_t Value = 0;
     if (!Expr->evaluateAsAbsolute(Value))
       return error(ExprLoc, "immediate expression must be fully resolvable");
 
     const int64_t Min = IsSigned ? -(int64_t(1) << (Bits - 1)) : 0;
-    const int64_t Max = IsSigned ? (int64_t(1) << (Bits - 1)) - 1
-                                 : (int64_t(1) << Bits) - 1;
+    const int64_t Max =
+        IsSigned ? (int64_t(1) << (Bits - 1)) - 1 : (int64_t(1) << Bits) - 1;
     if (Value < Min || Value > Max)
       return error(ExprLoc, "immediate is out of range");
 
@@ -1132,9 +1184,8 @@ class AVMAsmParser final : public MCTargetAsmParser {
 
   bool parseOverloadedMemoryInstruction(unsigned CompactOpcode,
                                         unsigned GeneralPostOpcode,
-                                        unsigned DisplacedOpcode,
-                                        bool IsStore, StringRef Name,
-                                        SMLoc NameLoc,
+                                        unsigned DisplacedOpcode, bool IsStore,
+                                        StringRef Name, SMLoc NameLoc,
                                         OperandVector &Operands,
                                         unsigned MixedOpcode = 0,
                                         unsigned CompactPostOpcode = 0) {
@@ -1176,18 +1227,20 @@ class AVMAsmParser final : public MCTargetAsmParser {
         return error(NameLoc, "expected source register r0-r3");
     }
     if (!AddressIsFull && PostIncrement && !CompactPostOpcode)
-      return error(NameLoc, "compact memory operands do not support postincrement");
-    if (DataIsFull && !IsStore && PostIncrement && Data == Address)
       return error(NameLoc,
-                   "postincrement destination must not overlap address register");
+                   "compact memory operands do not support postincrement");
+    if (DataIsFull && !IsStore && PostIncrement && Data == Address)
+      return error(
+          NameLoc,
+          "postincrement destination must not overlap address register");
 
     MCInst Inst;
-    Inst.setOpcode(!AddressIsFull
-                       ? (PostIncrement
-                              ? CompactPostOpcode
-                              : (DataIsFull && MixedOpcode ? MixedOpcode
-                                                           : CompactOpcode))
-                       : GeneralPostOpcode);
+    Inst.setOpcode(
+        !AddressIsFull
+            ? (PostIncrement
+                   ? CompactPostOpcode
+                   : (DataIsFull && MixedOpcode ? MixedOpcode : CompactOpcode))
+            : GeneralPostOpcode);
     if (IsStore) {
       Inst.addOperand(MCOperand::createReg(Address));
       Inst.addOperand(MCOperand::createReg(Data));
@@ -1225,8 +1278,7 @@ public:
                const MCInstrInfo &MII)
       : MCTargetAsmParser(STI, MII), Parser(Parser) {}
 
-  bool parseRegister(MCRegister &Reg, SMLoc &StartLoc,
-                     SMLoc &EndLoc) override {
+  bool parseRegister(MCRegister &Reg, SMLoc &StartLoc, SMLoc &EndLoc) override {
     return parseArchitecturalReg(Reg, &StartLoc, &EndLoc);
   }
 
@@ -1237,9 +1289,8 @@ public:
     StringRef Name = Parser.getTok().getIdentifier();
     if (!Name.starts_with_insensitive("r") &&
         !Name.starts_with_insensitive("c") &&
-        !Name.starts_with_insensitive("q") &&
-        !Name.equals_insensitive("sp") && !Name.equals_insensitive("pc") &&
-        !Name.equals_insensitive("cc"))
+        !Name.starts_with_insensitive("q") && !Name.equals_insensitive("sp") &&
+        !Name.equals_insensitive("pc") && !Name.equals_insensitive("cc"))
       return ParseStatus::NoMatch;
     if (parseArchitecturalReg(Reg, &StartLoc, &EndLoc))
       return ParseStatus::Failure;
@@ -1257,24 +1308,28 @@ public:
       return error(Loc, "expected AVM expression modifier name after '%'");
     StringRef Name = Parser.getTok().getIdentifier();
     uint16_t Kind = StringSwitch<uint16_t>(Name.lower())
-        .Case("lo16", AVM::VK_AVM_LO16)
-        .Case("hi8", AVM::VK_AVM_HI8)
-        .Case("prog24", AVM::VK_AVM_PROG24)
-        .Default(0);
+                        .Case("lo16", AVM::VK_AVM_LO16)
+                        .Case("hi8", AVM::VK_AVM_HI8)
+                        .Case("prog24", AVM::VK_AVM_PROG24)
+                        .Default(0);
     if (!Kind)
       return error(Loc, "unknown AVM expression modifier");
     Parser.Lex();
     if (!Parser.getTok().is(AsmToken::LParen))
-      return error(Parser.getTok().getLoc(), "expected '(' after AVM expression modifier");
+      return error(Parser.getTok().getLoc(),
+                   "expected '(' after AVM expression modifier");
     Parser.Lex();
     if (Parser.getTok().is(AsmToken::RParen))
-      return error(Parser.getTok().getLoc(), "expected expression inside AVM modifier");
+      return error(Parser.getTok().getLoc(),
+                   "expected expression inside AVM modifier");
     const MCExpr *Inner = nullptr;
-    if (Parser.parseExpression(Inner)) return true;
+    if (Parser.parseExpression(Inner))
+      return true;
     if (isa<MCSpecifierExpr>(Inner))
       return error(Loc, "nested AVM expression modifiers are not supported");
     if (!Parser.getTok().is(AsmToken::RParen))
-      return error(Parser.getTok().getLoc(), "expected ')' after AVM expression modifier");
+      return error(Parser.getTok().getLoc(),
+                   "expected ')' after AVM expression modifier");
     EndLoc = Parser.getTok().getEndLoc();
     Parser.Lex();
     Res = MCSpecifierExpr::create(Inner, Kind, getContext(), Loc);
@@ -1287,13 +1342,15 @@ public:
       auto ParseOne = [&]() -> bool {
         const MCExpr *Expr = nullptr;
         SMLoc Loc = Parser.getTok().getLoc();
-        if (Parser.parseExpression(Expr)) return true;
+        if (Parser.parseExpression(Expr))
+          return true;
         Parser.getStreamer().emitValue(
             Expr, Directive.getString().equals_insensitive(".word") ? 2 : 3,
             Loc);
         return false;
       };
-      if (Parser.parseMany(ParseOne)) return ParseStatus::Failure;
+      if (Parser.parseMany(ParseOne))
+        return ParseStatus::Failure;
       return ParseStatus::Success;
     }
     if (!Directive.getString().equals_insensitive(".progptr"))
@@ -1311,7 +1368,8 @@ public:
     MCInst Inst;
     Inst.setOpcode(AVM::PROGPTR);
     addExpr(Inst, Expr);
-    if (auto *Section = static_cast<MCSectionELF *>(Parser.getStreamer().getCurrentSectionOnly())) {
+    if (auto *Section = static_cast<MCSectionELF *>(
+            Parser.getStreamer().getCurrentSectionOnly())) {
       if (Section->getType() == ELF::SHT_INIT_ARRAY ||
           Section->getType() == ELF::SHT_FINI_ARRAY)
         Section->setEntrySize(AVM::ProgramAddressSize);
@@ -1325,35 +1383,58 @@ public:
     Pending.reset();
     std::string Lower = Name.lower();
     if (Lower == "mov") {
-      return parseRegisterPair(AVM::MOV, AVM::MOV_RR, Name, NameLoc,
-                               Operands);
+      return parseRegisterPair(AVM::MOV, AVM::MOV_RR, Name, NameLoc, Operands);
     }
     if (Lower == "mov32")
       return parseFFPairBinary(AVM::MOV32, Name, NameLoc, Operands);
-    if (Lower == "fpoly") return parseFPoly(Name, NameLoc, Operands);
-    if (Lower == "fsqrt") return parseFFFixed(AVM::FSQRT_MC, Name, NameLoc, Operands);
-    if (Lower == "ftrunc") return parseFFFixed(AVM::FTRUNC_MC, Name, NameLoc, Operands);
-    if (Lower == "ffloor") return parseFFFixed(AVM::FFLOOR_MC, Name, NameLoc, Operands);
-    if (Lower == "fceil") return parseFFFixed(AVM::FCEIL_MC, Name, NameLoc, Operands);
-    if (Lower == "fround") return parseFFFixed(AVM::FROUND_MC, Name, NameLoc, Operands);
-    if (Lower == "fmod") return parseFFFixed(AVM::FMOD_MC, Name, NameLoc, Operands);
-    if (Lower == "frempio2") return parseFFFixed(AVM::FREMPIO2_MC, Name, NameLoc, Operands);
-    if (Lower == "fma") return parseFFFixed(AVM::FMA_MC, Name, NameLoc, Operands);
-    if (Lower == "fadd") return parseFFFixed(AVM::FADD_MC, Name, NameLoc, Operands);
-    if (Lower == "fsub") return parseFFFixed(AVM::FSUB_MC, Name, NameLoc, Operands);
-    if (Lower == "fmul") return parseFFFixed(AVM::FMUL_MC, Name, NameLoc, Operands);
-    if (Lower == "fdiv") return parseFFFixed(AVM::FDIV_MC, Name, NameLoc, Operands);
-    if (Lower == "s16tof") return parseFFFixed(AVM::S16TOF_MC, Name, NameLoc, Operands);
-    if (Lower == "u16tof") return parseFFFixed(AVM::U16TOF_MC, Name, NameLoc, Operands);
-    if (Lower == "ftos16") return parseFFFixed(AVM::FTOS16_MC, Name, NameLoc, Operands);
-    if (Lower == "ftou16") return parseFFFixed(AVM::FTOU16_MC, Name, NameLoc, Operands);
-    if (Lower == "s32tof") return parseFFFixed(AVM::S32TOF_MC, Name, NameLoc, Operands);
-    if (Lower == "u32tof") return parseFFFixed(AVM::U32TOF_MC, Name, NameLoc, Operands);
-    if (Lower == "ftos32") return parseFFFixed(AVM::FTOS32_MC, Name, NameLoc, Operands);
-    if (Lower == "ftou32") return parseFFFixed(AVM::FTOU32_MC, Name, NameLoc, Operands);
-    if (Lower == "fcmp") return parseFFFixed(AVM::FCMP_MC, Name, NameLoc, Operands);
-    if (Lower == "fneg") return parseFFPairUnary(AVM::FNEG, Name, NameLoc, Operands);
-    if (Lower == "fabs") return parseFFPairUnary(AVM::FABS, Name, NameLoc, Operands);
+    if (Lower == "fpoly")
+      return parseFPoly(Name, NameLoc, Operands);
+    if (Lower == "fsqrt")
+      return parseFFFixed(AVM::FSQRT_MC, Name, NameLoc, Operands);
+    if (Lower == "ftrunc")
+      return parseFFFixed(AVM::FTRUNC_MC, Name, NameLoc, Operands);
+    if (Lower == "ffloor")
+      return parseFFFixed(AVM::FFLOOR_MC, Name, NameLoc, Operands);
+    if (Lower == "fceil")
+      return parseFFFixed(AVM::FCEIL_MC, Name, NameLoc, Operands);
+    if (Lower == "fround")
+      return parseFFFixed(AVM::FROUND_MC, Name, NameLoc, Operands);
+    if (Lower == "fmod")
+      return parseFFFixed(AVM::FMOD_MC, Name, NameLoc, Operands);
+    if (Lower == "frempio2")
+      return parseFFFixed(AVM::FREMPIO2_MC, Name, NameLoc, Operands);
+    if (Lower == "fma")
+      return parseFFFixed(AVM::FMA_MC, Name, NameLoc, Operands);
+    if (Lower == "fadd")
+      return parseFFFixed(AVM::FADD_MC, Name, NameLoc, Operands);
+    if (Lower == "fsub")
+      return parseFFFixed(AVM::FSUB_MC, Name, NameLoc, Operands);
+    if (Lower == "fmul")
+      return parseFFFixed(AVM::FMUL_MC, Name, NameLoc, Operands);
+    if (Lower == "fdiv")
+      return parseFFFixed(AVM::FDIV_MC, Name, NameLoc, Operands);
+    if (Lower == "s16tof")
+      return parseFFFixed(AVM::S16TOF_MC, Name, NameLoc, Operands);
+    if (Lower == "u16tof")
+      return parseFFFixed(AVM::U16TOF_MC, Name, NameLoc, Operands);
+    if (Lower == "ftos16")
+      return parseFFFixed(AVM::FTOS16_MC, Name, NameLoc, Operands);
+    if (Lower == "ftou16")
+      return parseFFFixed(AVM::FTOU16_MC, Name, NameLoc, Operands);
+    if (Lower == "s32tof")
+      return parseFFFixed(AVM::S32TOF_MC, Name, NameLoc, Operands);
+    if (Lower == "u32tof")
+      return parseFFFixed(AVM::U32TOF_MC, Name, NameLoc, Operands);
+    if (Lower == "ftos32")
+      return parseFFFixed(AVM::FTOS32_MC, Name, NameLoc, Operands);
+    if (Lower == "ftou32")
+      return parseFFFixed(AVM::FTOU32_MC, Name, NameLoc, Operands);
+    if (Lower == "fcmp")
+      return parseFFFixed(AVM::FCMP_MC, Name, NameLoc, Operands);
+    if (Lower == "fneg")
+      return parseFFPairUnary(AVM::FNEG, Name, NameLoc, Operands);
+    if (Lower == "fabs")
+      return parseFFPairUnary(AVM::FABS, Name, NameLoc, Operands);
     if (Lower == "zext8")
       return parseF1FullReg(AVM::ZEXT8, Name, NameLoc, Operands);
     if (Lower == "swap8")
@@ -1446,26 +1527,23 @@ public:
     if (Lower == "bool")
       return parseF1FullReg(AVM::BOOL, Name, NameLoc, Operands);
     if (Lower == "add") {
-      return parseRegisterPair(AVM::ADD, AVM::ADD_RR, Name, NameLoc,
-                               Operands);
+      return parseRegisterPair(AVM::ADD, AVM::ADD_RR, Name, NameLoc, Operands);
     }
     if (Lower == "sub") {
-      return parseRegisterPair(AVM::SUB, AVM::SUB_RR, Name, NameLoc,
-                               Operands);
+      return parseRegisterPair(AVM::SUB, AVM::SUB_RR, Name, NameLoc, Operands);
     }
     if (Lower == "cmp") {
-      return parseRegisterPair(AVM::CMP, AVM::CMP_RR, Name, NameLoc,
-                               Operands);
+      return parseRegisterPair(AVM::CMP, AVM::CMP_RR, Name, NameLoc, Operands);
     }
     if (Lower == "ld8u") {
       return parseOverloadedMemoryInstruction(
-          AVM::LD8U, AVM::GPLD8U_POST, AVM::DPLD8U, false, Name,
-          NameLoc, Operands, AVM::F5LD8U, AVM::F7LD8U_POST);
+          AVM::LD8U, AVM::GPLD8U_POST, AVM::DPLD8U, false, Name, NameLoc,
+          Operands, AVM::F5LD8U, AVM::F7LD8U_POST);
     }
     if (Lower == "st8")
       return parseOverloadedMemoryInstruction(
-          AVM::ST8, AVM::GPST8_POST, AVM::DPST8, true, Name,
-          NameLoc, Operands, AVM::F3ST8, AVM::F6ST8_POST);
+          AVM::ST8, AVM::GPST8_POST, AVM::DPST8, true, Name, NameLoc, Operands,
+          AVM::F3ST8, AVM::F6ST8_POST);
     if (Lower == "mulu8.w")
       return parseF3Multiply(AVM::MULU8W, Name, NameLoc, Operands);
     if (Lower == "muls8.w")
@@ -1474,13 +1552,13 @@ public:
       return parseF3Multiply(AVM::MULSU8W, Name, NameLoc, Operands);
     if (Lower == "ld16") {
       return parseOverloadedMemoryInstruction(
-          AVM::LD16, AVM::GPLD16_POST, AVM::DPLD16, false, Name,
-          NameLoc, Operands, AVM::F5LD16, AVM::F7LD16_POST);
+          AVM::LD16, AVM::GPLD16_POST, AVM::DPLD16, false, Name, NameLoc,
+          Operands, AVM::F5LD16, AVM::F7LD16_POST);
     }
     if (Lower == "st16")
       return parseOverloadedMemoryInstruction(
-          AVM::ST16, AVM::GPST16_POST, AVM::DPST16, true, Name,
-          NameLoc, Operands, AVM::F5ST16, AVM::F7ST16_POST);
+          AVM::ST16, AVM::GPST16_POST, AVM::DPST16, true, Name, NameLoc,
+          Operands, AVM::F5ST16, AVM::F7ST16_POST);
     if (Lower == "ldm8u")
       return parseAbsoluteDataInstruction(AVM::LDM8U, AVM::LDM8U_PAGED, false,
                                           Name, NameLoc, Operands);
@@ -1494,19 +1572,19 @@ public:
       return parseAbsoluteDataInstruction(AVM::STM16, AVM::STM16_PAGED, true,
                                           Name, NameLoc, Operands);
     if (Lower == "ldp8u")
-      return parseProgramLoad(AVM::LDP8U, AVM::LDP8U_POST, false, Name,
-                              NameLoc, Operands);
+      return parseProgramLoad(AVM::LDP8U, AVM::LDP8U_POST, false, Name, NameLoc,
+                              Operands);
     if (Lower == "ldp8s")
       return parseProgramLoad(AVM::LDP8S, 0, false, Name, NameLoc, Operands);
     if (Lower == "ldp16")
-      return parseProgramLoad(AVM::LDP16, AVM::LDP16_POST, false, Name,
-                              NameLoc, Operands);
+      return parseProgramLoad(AVM::LDP16, AVM::LDP16_POST, false, Name, NameLoc,
+                              Operands);
     if (Lower == "ldp24")
-      return parseProgramLoad(AVM::LDP24, AVM::LDP24_POST, true, Name,
-                              NameLoc, Operands);
+      return parseProgramLoad(AVM::LDP24, AVM::LDP24_POST, true, Name, NameLoc,
+                              Operands);
     if (Lower == "ldp32")
-      return parseProgramLoad(AVM::LDP32, AVM::LDP32_POST, true, Name,
-                              NameLoc, Operands);
+      return parseProgramLoad(AVM::LDP32, AVM::LDP32_POST, true, Name, NameLoc,
+                              Operands);
     if (Lower == "cmp32")
       return parseCold32(AVM::CMP32, false, true, Name, NameLoc, Operands);
     if (Lower == "ld32")
@@ -1514,16 +1592,13 @@ public:
     if (Lower == "st32")
       return parseCold32(AVM::ST32, true, false, Name, NameLoc, Operands);
     if (Lower == "and") {
-      return parseRegisterPair(AVM::AND, AVM::AND_RR, Name, NameLoc,
-                               Operands);
+      return parseRegisterPair(AVM::AND, AVM::AND_RR, Name, NameLoc, Operands);
     }
     if (Lower == "or") {
-      return parseRegisterPair(AVM::OR, AVM::OR_RR, Name, NameLoc,
-                               Operands);
+      return parseRegisterPair(AVM::OR, AVM::OR_RR, Name, NameLoc, Operands);
     }
     if (Lower == "xor") {
-      return parseRegisterPair(AVM::XOR, AVM::XOR_RR, Name, NameLoc,
-                               Operands);
+      return parseRegisterPair(AVM::XOR, AVM::XOR_RR, Name, NameLoc, Operands);
     }
     if (Lower == "push16")
       return parseStackInstruction(AVM::PUSH16, Name, NameLoc, Operands);
@@ -1534,7 +1609,8 @@ public:
          Parser.getTok().getIdentifier().equals_insensitive("r1") ||
          Parser.getTok().getIdentifier().equals_insensitive("r2") ||
          Parser.getTok().getIdentifier().equals_insensitive("r3")))
-      return parseColdImmediate(AVM::COLDLDI8, false, 8, Name, NameLoc, Operands);
+      return parseColdImmediate(AVM::COLDLDI8, false, 8, Name, NameLoc,
+                                Operands);
     if (Lower == "ldi8")
       return parseCompactImmediate(AVM::LDI8, false, 8, Name, NameLoc,
                                    Operands);
@@ -1543,7 +1619,8 @@ public:
          Parser.getTok().getIdentifier().equals_insensitive("r1") ||
          Parser.getTok().getIdentifier().equals_insensitive("r2") ||
          Parser.getTok().getIdentifier().equals_insensitive("r3")))
-      return parseColdImmediate(AVM::COLDLDI16, false, 16, Name, NameLoc, Operands);
+      return parseColdImmediate(AVM::COLDLDI16, false, 16, Name, NameLoc,
+                                Operands);
     if (Lower == "ldi16")
       return parseCompactImmediate(AVM::LDI16, false, 16, Name, NameLoc,
                                    Operands);
@@ -1552,7 +1629,8 @@ public:
          Parser.getTok().getIdentifier().equals_insensitive("r1") ||
          Parser.getTok().getIdentifier().equals_insensitive("r2") ||
          Parser.getTok().getIdentifier().equals_insensitive("r3")))
-      return parseColdImmediate(AVM::COLDADDIS8, true, 8, Name, NameLoc, Operands);
+      return parseColdImmediate(AVM::COLDADDIS8, true, 8, Name, NameLoc,
+                                Operands);
     if (Lower == "addi.s8")
       return parseCompactImmediate(AVM::ADDIS8, true, 8, Name, NameLoc,
                                    Operands);
@@ -1561,16 +1639,24 @@ public:
          Parser.getTok().getIdentifier().equals_insensitive("r1") ||
          Parser.getTok().getIdentifier().equals_insensitive("r2") ||
          Parser.getTok().getIdentifier().equals_insensitive("r3")))
-      return parseColdImmediate(AVM::COLDCMPIS8, true, 8, Name, NameLoc, Operands);
+      return parseColdImmediate(AVM::COLDCMPIS8, true, 8, Name, NameLoc,
+                                Operands);
     if (Lower == "cmpi.s8")
       return parseCompactImmediate(AVM::CMPIS8, true, 8, Name, NameLoc,
                                    Operands);
-    if (Lower == "leasp") return parseLEASP(Name, NameLoc, Operands);
-    if (Lower == "ldsp8u") return parseLDSP8U(Name, NameLoc, Operands);
-    if (Lower == "ldsp8s") return parseSPMemoryInstruction(AVM::LDSP8S, false, Name, NameLoc, Operands);
-    if (Lower == "stsp8") return parseSTSP8(Name, NameLoc, Operands);
-    if (Lower == "ldsp16") return parseSPWordInstruction(Name, NameLoc, Operands, false);
-    if (Lower == "stsp16") return parseSPWordInstruction(Name, NameLoc, Operands, true);
+    if (Lower == "leasp")
+      return parseLEASP(Name, NameLoc, Operands);
+    if (Lower == "ldsp8u")
+      return parseLDSP8U(Name, NameLoc, Operands);
+    if (Lower == "ldsp8s")
+      return parseSPMemoryInstruction(AVM::LDSP8S, false, Name, NameLoc,
+                                      Operands);
+    if (Lower == "stsp8")
+      return parseSTSP8(Name, NameLoc, Operands);
+    if (Lower == "ldsp16")
+      return parseSPWordInstruction(Name, NameLoc, Operands, false);
+    if (Lower == "stsp16")
+      return parseSPWordInstruction(Name, NameLoc, Operands, true);
     if (Lower == "nop")
       return parseNop(Name, NameLoc, Operands);
     if (Lower == "clr")
@@ -1605,22 +1691,38 @@ public:
       return parseProgramPairTransfer(AVM::CALLP, Name, NameLoc, Operands);
     if (Lower == "ret")
       return parseOperandless(AVM::RET, Name, NameLoc, Operands);
-    if (Lower == "breq8") return parseRel8Control(AVM::BREQ8, true, Name, NameLoc, Operands);
-    if (Lower == "brne8") return parseRel8Control(AVM::BRNE8, true, Name, NameLoc, Operands);
-    if (Lower == "brult8") return parseRel8Control(AVM::BRULT8, true, Name, NameLoc, Operands);
-    if (Lower == "brslt8") return parseRel8Control(AVM::BRSLT8, true, Name, NameLoc, Operands);
-    if (Lower == "bruge8") return parseRel8Control(AVM::BRUGE8, true, Name, NameLoc, Operands);
-    if (Lower == "brsge8") return parseRel8Control(AVM::BRSGE8, true, Name, NameLoc, Operands);
-    if (Lower == "breq16") return parseRel16Control(AVM::BREQ16, Name, NameLoc, Operands);
-    if (Lower == "brne16") return parseRel16Control(AVM::BRNE16, Name, NameLoc, Operands);
-    if (Lower == "brult16") return parseRel16Control(AVM::BRULT16, Name, NameLoc, Operands);
-    if (Lower == "bruge16") return parseRel16Control(AVM::BRUGE16, Name, NameLoc, Operands);
-    if (Lower == "brslt16") return parseRel16Control(AVM::BRSLT16, Name, NameLoc, Operands);
-    if (Lower == "brsge16") return parseRel16Control(AVM::BRSGE16, Name, NameLoc, Operands);
-    if (Lower == "jmp8") return parseRel8Control(AVM::JMP8, true, Name, NameLoc, Operands);
-    if (Lower == "call8") return parseRel8Control(AVM::CALL8, true, Name, NameLoc, Operands);
-    if (Lower == "adjsp") return parseSignedImmediate(AVM::ADJSP, Name, NameLoc, Operands);
-    if (Lower == "sys") return parseService(Name, NameLoc, Operands);
+    if (Lower == "breq8")
+      return parseRel8Control(AVM::BREQ8, true, Name, NameLoc, Operands);
+    if (Lower == "brne8")
+      return parseRel8Control(AVM::BRNE8, true, Name, NameLoc, Operands);
+    if (Lower == "brult8")
+      return parseRel8Control(AVM::BRULT8, true, Name, NameLoc, Operands);
+    if (Lower == "brslt8")
+      return parseRel8Control(AVM::BRSLT8, true, Name, NameLoc, Operands);
+    if (Lower == "bruge8")
+      return parseRel8Control(AVM::BRUGE8, true, Name, NameLoc, Operands);
+    if (Lower == "brsge8")
+      return parseRel8Control(AVM::BRSGE8, true, Name, NameLoc, Operands);
+    if (Lower == "breq16")
+      return parseRel16Control(AVM::BREQ16, Name, NameLoc, Operands);
+    if (Lower == "brne16")
+      return parseRel16Control(AVM::BRNE16, Name, NameLoc, Operands);
+    if (Lower == "brult16")
+      return parseRel16Control(AVM::BRULT16, Name, NameLoc, Operands);
+    if (Lower == "bruge16")
+      return parseRel16Control(AVM::BRUGE16, Name, NameLoc, Operands);
+    if (Lower == "brslt16")
+      return parseRel16Control(AVM::BRSLT16, Name, NameLoc, Operands);
+    if (Lower == "brsge16")
+      return parseRel16Control(AVM::BRSGE16, Name, NameLoc, Operands);
+    if (Lower == "jmp8")
+      return parseRel8Control(AVM::JMP8, true, Name, NameLoc, Operands);
+    if (Lower == "call8")
+      return parseRel8Control(AVM::CALL8, true, Name, NameLoc, Operands);
+    if (Lower == "adjsp")
+      return parseSignedImmediate(AVM::ADJSP, Name, NameLoc, Operands);
+    if (Lower == "sys")
+      return parseService(Name, NameLoc, Operands);
     return error(NameLoc, Twine("unknown AVM instruction '") + Name + "'");
   }
 

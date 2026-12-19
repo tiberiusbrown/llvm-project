@@ -1,4 +1,4 @@
-//===-- AVMAggregateArguments.cpp - Read-only aggregate ABI ---------------===//
+//===- AVMAggregateArguments.cpp - Read-only aggregate ABI ----------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
@@ -7,9 +7,10 @@
 //
 // Replace internal byval parameters with borrowed pointers before SelectionDAG
 // constructs outgoing copies. Read-only use of the parameter alone is not
-// sufficient: a write through another argument, global, or callback could change
-// the original while the callee expects a snapshot. Require the whole callee to
-// be read-only and nosync, and prove that the parameter's identity cannot escape.
+// sufficient: a write through another argument, global, or callback could
+// change the original while the callee expects a snapshot. Require the whole
+// callee to be read-only and nosync, and prove that the parameter's identity
+// cannot escape.
 //
 //===----------------------------------------------------------------------===//
 
@@ -29,7 +30,8 @@ using namespace llvm;
 
 static cl::opt<bool> DisableAggregateArguments(
     "avm-disable-aggregate-arguments", cl::Hidden, cl::init(false),
-    cl::desc("Disable AVM internal read-only aggregate argument specialization"));
+    cl::desc(
+        "Disable AVM internal read-only aggregate argument specialization"));
 
 namespace {
 // Only bounded, non-volatile, non-atomic loads may observe the private copy.

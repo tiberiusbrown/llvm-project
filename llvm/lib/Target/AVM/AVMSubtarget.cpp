@@ -1,4 +1,4 @@
-//===-- AVMSubtarget.cpp - AVM subtarget information ---------------------===//
+//===- AVMSubtarget.cpp - AVM subtarget information -----------------------===//
 
 #include "AVMSubtarget.h"
 #include "AVMSelectionDAGInfo.h"
@@ -62,7 +62,7 @@ static bool hasLargeReduction(const SelectionDAG &DAG) {
 }
 
 static ScheduleDAGSDNodes *createAVMDAGScheduler(SelectionDAGISel *IS,
-                                               CodeGenOptLevel OptLevel) {
+                                                 CodeGenOptLevel OptLevel) {
   if (hasLargeReduction(*IS->CurDAG))
     return createBURRListDAGScheduler(IS, OptLevel);
   return createILPListDAGScheduler(IS, OptLevel);
@@ -74,8 +74,7 @@ AVMSubtarget::getDAGScheduler(CodeGenOptLevel OptLevel) const {
   return OptLevel == CodeGenOptLevel::None ? nullptr : createAVMDAGScheduler;
 }
 
-void AVMSubtarget::initLibcallLoweringInfo(
-    LibcallLoweringInfo &Info) const {
+void AVMSubtarget::initLibcallLoweringInfo(LibcallLoweringInfo &Info) const {
   TLInfo.configureLibcallLoweringInfo(Info);
 }
 

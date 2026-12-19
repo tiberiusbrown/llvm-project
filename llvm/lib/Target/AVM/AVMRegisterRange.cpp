@@ -1,4 +1,4 @@
-//===-- AVMRegisterRange.cpp - Allocated register ranges --------------------===//
+//===- AVMRegisterRange.cpp - Physical register ranges --------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
@@ -44,7 +44,7 @@ AVMRegisterRange::State::State(unsigned Size, bool IsReachable)
 }
 
 AVMRegisterRange::Interval AVMRegisterRange::get(const State &S,
-                                                Register R) const {
+                                                 Register R) const {
   unsigned I = AVM::getWordIndex(R);
   return S.Reachable && I < AVM::NumWordRegs ? S.Values[I] : Interval{};
 }
@@ -85,7 +85,8 @@ void AVMRegisterRange::step(State &S, const MachineInstr &MI) const {
   unsigned Dest = MI.getNumOperands() && MI.getOperand(0).isReg()
                       ? AVM::getWordIndex(MI.getOperand(0).getReg())
                       : AVM::InvalidWordIndex;
-  if ((Opcode == AVM::MOV || Opcode == AVM::MOV_RR) && Dest < AVM::NumWordRegs) {
+  if ((Opcode == AVM::MOV || Opcode == AVM::MOV_RR) &&
+      Dest < AVM::NumWordRegs) {
     Results.push_back({Dest, Source(1)});
   } else if (Opcode == AVM::MOV32 || Opcode == AVM::MOV32_F2) {
     Register D = MI.getOperand(0).getReg(), R = MI.getOperand(1).getReg();

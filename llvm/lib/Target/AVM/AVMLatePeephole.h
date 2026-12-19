@@ -1,5 +1,4 @@
-//===-- AVMLatePeephole.h - AVM post-allocation cleanups ---------*- C++
-//-*-===//
+//===- AVMLatePeephole.h - Post-allocation cleanups -------------*- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
@@ -38,4 +37,4 @@ bool branchAroundExpensiveSelect(MachineBasicBlock &MBB,
 } // namespace AVM
 } // namespace llvm
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_AVMLATEPEEPHOLE_H

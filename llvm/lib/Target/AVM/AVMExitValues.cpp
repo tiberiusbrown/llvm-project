@@ -1,4 +1,4 @@
-//===-- AVMExitValues.cpp - Materialize constants on return edges -----------===//
+//===- AVMExitValues.cpp - Constants on return edges ----------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception

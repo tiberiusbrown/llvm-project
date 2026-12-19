@@ -1,3 +1,5 @@
+//===- AVMDisassembler.cpp - AVM instruction decoder ----------------------===//
+
 #include "MCTargetDesc/AVMConditionOpcodes.h"
 #include "MCTargetDesc/AVMMCTargetDesc.h"
 #include "TargetInfo/AVMTargetInfo.h"
@@ -27,7 +29,7 @@ struct ProgramLoadEncoding {
 
 std::optional<ProgramLoadEncoding> decodeProgramLoad(unsigned Secondary) {
   switch (Secondary) {
-#define AVM_PROGRAM_LOAD(Opcode, Byte, IsPair, IsPostIncrement)                 \
+#define AVM_PROGRAM_LOAD(Opcode, Byte, IsPair, IsPostIncrement)                \
   case Byte:                                                                   \
     return ProgramLoadEncoding{AVM::Opcode, IsPair, IsPostIncrement};
 #include "MCTargetDesc/AVMOpcodeEncodings.def"
@@ -88,9 +90,10 @@ public:
                                        uint64_t) override {}
 };
 
-static MCSymbolizer *createAVMSymbolizer(
-    const Triple &, LLVMOpInfoCallback, LLVMSymbolLookupCallback, void *DisInfo,
-    MCContext *Ctx, std::unique_ptr<MCRelocationInfo> &&RelInfo) {
+static MCSymbolizer *
+createAVMSymbolizer(const Triple &, LLVMOpInfoCallback,
+                    LLVMSymbolLookupCallback, void *DisInfo, MCContext *Ctx,
+                    std::unique_ptr<MCRelocationInfo> &&RelInfo) {
   return new AVMSymbolizer(*Ctx, std::move(RelInfo), DisInfo);
 }
 
@@ -117,40 +120,56 @@ class AVMDisassembler final : public MCDisassembler {
 
   static MCRegister compactRegister(unsigned Index) {
     switch (Index) {
-    case 0: return AVM::R4;
-    case 1: return AVM::R5;
-    case 2: return AVM::R6;
-    default: return AVM::R7;
+    case 0:
+      return AVM::R4;
+    case 1:
+      return AVM::R5;
+    case 2:
+      return AVM::R6;
+    default:
+      return AVM::R7;
     }
   }
 
   static MCRegister generalPointerRegister(unsigned Index) {
     switch (Index) {
-    case 0: return AVM::R0;
-    case 1: return AVM::R1;
-    case 2: return AVM::R2;
-    case 3: return AVM::R3;
-    case 4: return AVM::R4;
-    case 5: return AVM::R5;
-    case 6: return AVM::R6;
-    default: return AVM::R7;
+    case 0:
+      return AVM::R0;
+    case 1:
+      return AVM::R1;
+    case 2:
+      return AVM::R2;
+    case 3:
+      return AVM::R3;
+    case 4:
+      return AVM::R4;
+    case 5:
+      return AVM::R5;
+    case 6:
+      return AVM::R6;
+    default:
+      return AVM::R7;
     }
   }
 
   static MCRegister programPairRegister(unsigned Index) {
     switch (Index) {
-    case 0: return AVM::R0R1;
-    case 1: return AVM::R2R3;
-    case 2: return AVM::R4R5;
-    default: return AVM::R6R7;
+    case 0:
+      return AVM::R0R1;
+    case 1:
+      return AVM::R2R3;
+    case 2:
+      return AVM::R4R5;
+    default:
+      return AVM::R6R7;
     }
   }
 
   static bool decodeFullUnary(MCInst &MI, uint8_t Prefix, uint8_t Secondary) {
     switch ((unsigned(Prefix) << 8) | (Secondary & 0xf8)) {
-#define AVM_FULL_UNARY(Opcode, Page, Base)                                      \
+#define AVM_FULL_UNARY(Opcode, Page, Base)                                     \
   case (Page << 8) | Base:                                                     \
-    MI.setOpcode(AVM::Opcode);                                                  \
+    MI.setOpcode(AVM::Opcode);                                                 \
     break;
 #include "MCTargetDesc/AVMOpcodeEncodings.def"
     default:
@@ -177,34 +196,46 @@ class AVMDisassembler final : public MCDisassembler {
                            unsigned &Right) {
     if (Secondary > 0x2f)
       return false;
-    Left = Secondary < 0x20 ? Secondary / 8
-                            : 4 + (Secondary - 0x20) / 4;
-    Right = Secondary < 0x20 ? Secondary & 7
-                             : (Secondary - 0x20) & 3;
+    Left = Secondary < 0x20 ? Secondary / 8 : 4 + (Secondary - 0x20) / 4;
+    Right = Secondary < 0x20 ? Secondary & 7 : (Secondary - 0x20) & 3;
     return true;
   }
 
   static std::optional<MCRegister> scalarRegisterFromPSPEC(unsigned Code) {
     switch (Code) {
-    case 0x0: return AVM::R0;
-    case 0x2: return AVM::R1;
-    case 0x4: return AVM::R2;
-    case 0x6: return AVM::R3;
-    case 0x8: return AVM::R4;
-    case 0xa: return AVM::R5;
-    case 0xc: return AVM::R6;
-    case 0xe: return AVM::R7;
-    default: return std::nullopt;
+    case 0x0:
+      return AVM::R0;
+    case 0x2:
+      return AVM::R1;
+    case 0x4:
+      return AVM::R2;
+    case 0x6:
+      return AVM::R3;
+    case 0x8:
+      return AVM::R4;
+    case 0xa:
+      return AVM::R5;
+    case 0xc:
+      return AVM::R6;
+    case 0xe:
+      return AVM::R7;
+    default:
+      return std::nullopt;
     }
   }
 
   static std::optional<MCRegister> pairRegisterFromPSPEC(unsigned Code) {
     switch (Code) {
-    case 0x0: return AVM::R0R1;
-    case 0x4: return AVM::R2R3;
-    case 0x8: return AVM::R4R5;
-    case 0xc: return AVM::R6R7;
-    default: return std::nullopt;
+    case 0x0:
+      return AVM::R0R1;
+    case 0x4:
+      return AVM::R2R3;
+    case 0x8:
+      return AVM::R4R5;
+    case 0xc:
+      return AVM::R6R7;
+    default:
+      return std::nullopt;
     }
   }
 
@@ -235,6 +266,8 @@ public:
           Size = 1;
           return Fail;
         }
+        // A postincrement program load requires the destination and address
+        // pair to use separate registers.
         if (Load->IsPostIncrement &&
             (Load->IsPair ? *Destination == *Address
                           : (PSPEC >> 6) == (PSPEC & 0xf) / 4)) {
@@ -317,12 +350,14 @@ public:
             Paged ? Encoding::PagedDataSize : Encoding::AbsoluteDataSize;
         if (Bytes.size() < Length)
           return Fail;
+        // Both encodings index these rows in the same order: byte load, byte
+        // store, word load, word store.
         static constexpr struct {
           unsigned Opcode;
           unsigned PagedOpcode;
           bool IsStore;
         } Accesses[] = {
-#define AVM_ABSOLUTE_DATA(Opcode, PagedOpcode, Base, IsStore)                   \
+#define AVM_ABSOLUTE_DATA(Opcode, PagedOpcode, Base, IsStore)                  \
   {AVM::Opcode, AVM::PagedOpcode, IsStore},
 #include "MCTargetDesc/AVMOpcodeEncodings.def"
         };
@@ -373,16 +408,17 @@ public:
         MI.setOpcode(AVM::STSP16);
       const unsigned RegIndex = Secondary & (Secondary < 0x10 ? 3 : 7);
       const MCRegister Reg = static_cast<MCRegister>(AVM::R0 + RegIndex);
-      const int64_t Value = IsLDI16
-                                ? Bytes[2] | (uint16_t(Bytes[3]) << 8)
-                                : ((Secondary >= 0x08 && Secondary <= 0x0f &&
-                                    Bytes[2] & 0x80)
-                                       ? int64_t(Bytes[2]) - 256
-                                       : Bytes[2]);
-      if (Secondary >= 0x28 && Secondary <= 0x2f || Secondary >= 0x38)
+      const int64_t Value =
+          IsLDI16 ? Bytes[2] | (uint16_t(Bytes[3]) << 8)
+                  : ((Secondary >= 0x08 && Secondary <= 0x0f && Bytes[2] & 0x80)
+                         ? int64_t(Bytes[2]) - 256
+                         : Bytes[2]);
+      const bool IsStore =
+          (Secondary >= 0x28 && Secondary <= 0x2f) || Secondary >= 0x38;
+      if (IsStore)
         MI.addOperand(MCOperand::createImm(Value));
       MI.addOperand(MCOperand::createReg(Reg));
-      if (!(Secondary >= 0x28 && Secondary <= 0x2f || Secondary >= 0x38))
+      if (!IsStore)
         MI.addOperand(MCOperand::createImm(Value));
       Size = IsLDI16 ? 4 : 3;
       return Success;
@@ -413,10 +449,8 @@ public:
       unsigned D, S;
       decodePair48(Secondary, D, S);
       MI.setOpcode(AVM::MOV_RR);
-      MI.addOperand(MCOperand::createReg(
-          static_cast<MCRegister>(AVM::R0 + D)));
-      MI.addOperand(MCOperand::createReg(
-          static_cast<MCRegister>(AVM::R0 + S)));
+      MI.addOperand(MCOperand::createReg(static_cast<MCRegister>(AVM::R0 + D)));
+      MI.addOperand(MCOperand::createReg(static_cast<MCRegister>(AVM::R0 + S)));
       Size = 2;
       return Success;
     }
@@ -448,10 +482,8 @@ public:
       unsigned D, S;
       decodePair48(Pair, D, S);
       MI.setOpcode(IsSub ? AVM::SUB_RR : AVM::ADD_RR);
-      MI.addOperand(MCOperand::createReg(
-          static_cast<MCRegister>(AVM::R0 + D)));
-      MI.addOperand(MCOperand::createReg(
-          static_cast<MCRegister>(AVM::R0 + S)));
+      MI.addOperand(MCOperand::createReg(static_cast<MCRegister>(AVM::R0 + D)));
+      MI.addOperand(MCOperand::createReg(static_cast<MCRegister>(AVM::R0 + S)));
       Size = 2;
       return Success;
     }
@@ -491,9 +523,9 @@ public:
         return Success;
       }
       switch (Secondary) {
-#define AVM_FIXED_FLOAT(Opcode, Byte)                                           \
+#define AVM_FIXED_FLOAT(Opcode, Byte)                                          \
   case Byte:                                                                   \
-    MI.setOpcode(AVM::Opcode);                                                  \
+    MI.setOpcode(AVM::Opcode);                                                 \
     return Success;
 #include "MCTargetDesc/AVMOpcodeEncodings.def"
       default:
@@ -508,15 +540,23 @@ public:
       }
       const uint8_t Secondary = Bytes[1];
       switch (Secondary & 3) {
-      case 0: MI.setOpcode(AVM::AND_RR); break;
-      case 1: MI.setOpcode(AVM::OR_RR); break;
-      case 2: MI.setOpcode(AVM::XOR_RR); break;
+      case 0:
+        MI.setOpcode(AVM::AND_RR);
+        break;
+      case 1:
+        MI.setOpcode(AVM::OR_RR);
+        break;
+      case 2:
+        MI.setOpcode(AVM::XOR_RR);
+        break;
       default:
         Size = 1;
         return Fail;
       }
-      MI.addOperand(MCOperand::createReg(generalPointerRegister(Secondary >> 5)));
-      MI.addOperand(MCOperand::createReg(generalPointerRegister((Secondary >> 2) & 7)));
+      MI.addOperand(
+          MCOperand::createReg(generalPointerRegister(Secondary >> 5)));
+      MI.addOperand(
+          MCOperand::createReg(generalPointerRegister((Secondary >> 2) & 7)));
       Size = 2;
       return Success;
     }
@@ -535,18 +575,23 @@ public:
         MI.addOperand(MCOperand::createReg(compactRegister(Secondary & 3)));
       } else if (Secondary < 0x20) {
         MI.setOpcode(AVM::LSR16V);
-        MI.addOperand(MCOperand::createReg(compactRegister((Secondary - 0x10) >> 2)));
+        MI.addOperand(
+            MCOperand::createReg(compactRegister((Secondary - 0x10) >> 2)));
         MI.addOperand(MCOperand::createReg(compactRegister(Secondary & 3)));
       } else if (Secondary < 0x30) {
         MI.setOpcode(AVM::ASR16V);
-        MI.addOperand(MCOperand::createReg(compactRegister((Secondary - 0x20) >> 2)));
+        MI.addOperand(
+            MCOperand::createReg(compactRegister((Secondary - 0x20) >> 2)));
         MI.addOperand(MCOperand::createReg(compactRegister(Secondary & 3)));
       } else {
-        const unsigned Base = Secondary < 0x70 ? 0x30
-                            : Secondary < 0xb0 ? 0x70 : 0xb0;
-        MI.setOpcode(Base == 0x30 ? AVM::LSL16I
-                     : Base == 0x70 ? AVM::LSR16I : AVM::ASR16I);
-        MI.addOperand(MCOperand::createReg(compactRegister((Secondary - Base) >> 4)));
+        const unsigned Base = Secondary < 0x70   ? 0x30
+                              : Secondary < 0xb0 ? 0x70
+                                                 : 0xb0;
+        MI.setOpcode(Base == 0x30   ? AVM::LSL16I
+                     : Base == 0x70 ? AVM::LSR16I
+                                    : AVM::ASR16I);
+        MI.addOperand(
+            MCOperand::createReg(compactRegister((Secondary - Base) >> 4)));
         MI.addOperand(MCOperand::createImm(Secondary & 0xf));
       }
       Size = 2;
@@ -563,8 +608,8 @@ public:
         MI.setOpcode(AVM::F5LD8U);
         MI.addOperand(MCOperand::createReg(
             static_cast<MCRegister>(AVM::R0 + (Secondary & 3))));
-        MI.addOperand(MCOperand::createReg(
-            compactRegister((Secondary - 0x30) / 4)));
+        MI.addOperand(
+            MCOperand::createReg(compactRegister((Secondary - 0x30) / 4)));
         Size = 2;
         return Success;
       }
@@ -572,15 +617,15 @@ public:
         MI.setOpcode(AVM::F5LD16);
         MI.addOperand(MCOperand::createReg(
             static_cast<MCRegister>(AVM::R0 + (Secondary & 3))));
-        MI.addOperand(MCOperand::createReg(
-            compactRegister((Secondary - 0x40) / 4)));
+        MI.addOperand(
+            MCOperand::createReg(compactRegister((Secondary - 0x40) / 4)));
         Size = 2;
         return Success;
       }
       if (Secondary >= 0x50 && Secondary <= 0x5f) {
         MI.setOpcode(AVM::F5ST16);
-        MI.addOperand(MCOperand::createReg(
-            compactRegister((Secondary - 0x50) / 4)));
+        MI.addOperand(
+            MCOperand::createReg(compactRegister((Secondary - 0x50) / 4)));
         MI.addOperand(MCOperand::createReg(
             static_cast<MCRegister>(AVM::R0 + (Secondary & 3))));
         Size = 2;
@@ -593,10 +638,8 @@ public:
       unsigned L, R;
       decodePair48(Secondary, L, R);
       MI.setOpcode(AVM::CMP_RR);
-      MI.addOperand(MCOperand::createReg(
-          static_cast<MCRegister>(AVM::R0 + L)));
-      MI.addOperand(MCOperand::createReg(
-          static_cast<MCRegister>(AVM::R0 + R)));
+      MI.addOperand(MCOperand::createReg(static_cast<MCRegister>(AVM::R0 + L)));
+      MI.addOperand(MCOperand::createReg(static_cast<MCRegister>(AVM::R0 + R)));
       Size = 2;
       return Success;
     }
@@ -614,10 +657,12 @@ public:
       if (Secondary < 0x20) {
         MI.setOpcode(AVM::F6ST8_POST);
         MI.addOperand(MCOperand::createReg(compactRegister(Secondary / 8)));
-        MI.addOperand(MCOperand::createReg(generalPointerRegister(Secondary & 7)));
+        MI.addOperand(
+            MCOperand::createReg(generalPointerRegister(Secondary & 7)));
       } else if (Secondary >= 0x30 && Secondary < 0x40) {
         MI.setOpcode(AVM::MUL8);
-        MI.addOperand(MCOperand::createReg(compactRegister((Secondary & 0xf) / 4)));
+        MI.addOperand(
+            MCOperand::createReg(compactRegister((Secondary & 0xf) / 4)));
         MI.addOperand(MCOperand::createReg(compactRegister(Secondary & 3)));
       } else {
         Size = 1;
@@ -635,29 +680,36 @@ public:
       const uint8_t Secondary = Bytes[1];
       if (Secondary >= 0x60 && Secondary < 0x70) {
         MI.setOpcode(AVM::ADD32);
-        MI.addOperand(MCOperand::createReg(programPairRegister((Secondary - 0x60) / 4)));
-        MI.addOperand(MCOperand::createReg(programPairRegister((Secondary - 0x60) & 3)));
+        MI.addOperand(
+            MCOperand::createReg(programPairRegister((Secondary - 0x60) / 4)));
+        MI.addOperand(
+            MCOperand::createReg(programPairRegister((Secondary - 0x60) & 3)));
         Size = 2;
         return Success;
       } else if (Secondary >= 0x70 && Secondary < 0x80) {
         MI.setOpcode(AVM::SUB32);
-        MI.addOperand(MCOperand::createReg(programPairRegister((Secondary - 0x70) / 4)));
-        MI.addOperand(MCOperand::createReg(programPairRegister((Secondary - 0x70) & 3)));
+        MI.addOperand(
+            MCOperand::createReg(programPairRegister((Secondary - 0x70) / 4)));
+        MI.addOperand(
+            MCOperand::createReg(programPairRegister((Secondary - 0x70) & 3)));
         Size = 2;
         return Success;
       } else if (Secondary >= 0x80 && Secondary < 0x84) {
         MI.setOpcode(AVM::LSR32_1);
-        MI.addOperand(MCOperand::createReg(programPairRegister(Secondary - 0x80)));
+        MI.addOperand(
+            MCOperand::createReg(programPairRegister(Secondary - 0x80)));
         Size = 2;
         return Success;
       } else if (Secondary >= 0x84 && Secondary < 0x88) {
         MI.setOpcode(AVM::ASR32_1);
-        MI.addOperand(MCOperand::createReg(programPairRegister(Secondary - 0x84)));
+        MI.addOperand(
+            MCOperand::createReg(programPairRegister(Secondary - 0x84)));
         Size = 2;
         return Success;
       } else if (Secondary >= 0x88 && Secondary < 0x90) {
         MI.setOpcode(AVM::BOOL);
-        MI.addOperand(MCOperand::createReg(generalPointerRegister(Secondary - 0x88)));
+        MI.addOperand(
+            MCOperand::createReg(generalPointerRegister(Secondary - 0x88)));
         Size = 2;
         return Success;
       } else if (Secondary > 0x5f) {
@@ -665,25 +717,24 @@ public:
         return Fail;
       } else {
         const unsigned PointerIndex = (Secondary & 0x1f) / 8;
-      const unsigned DataIndex = Secondary & 7;
-      if (Secondary < 0x20 || (Secondary >= 0x20 && Secondary < 0x40)) {
-        if (DataIndex == 4 + PointerIndex) {
-          Size = 1;
-          return Fail;
+        const unsigned DataIndex = Secondary & 7;
+        if (Secondary < 0x20 || (Secondary >= 0x20 && Secondary < 0x40)) {
+          if (DataIndex == 4 + PointerIndex) {
+            Size = 1;
+            return Fail;
+          }
+          MI.setOpcode(Secondary < 0x20 ? AVM::F7LD8U_POST : AVM::F7LD16_POST);
+          MI.addOperand(MCOperand::createReg(
+              static_cast<MCRegister>(AVM::R0 + DataIndex)));
+          MI.addOperand(MCOperand::createReg(compactRegister(PointerIndex)));
+        } else {
+          MI.setOpcode(AVM::F7ST16_POST);
+          MI.addOperand(MCOperand::createReg(compactRegister(PointerIndex)));
+          MI.addOperand(MCOperand::createReg(
+              static_cast<MCRegister>(AVM::R0 + DataIndex)));
         }
-        MI.setOpcode(Secondary < 0x20 ? AVM::F7LD8U_POST
-                                     : AVM::F7LD16_POST);
-        MI.addOperand(MCOperand::createReg(
-            static_cast<MCRegister>(AVM::R0 + DataIndex)));
-        MI.addOperand(MCOperand::createReg(compactRegister(PointerIndex)));
-      } else {
-        MI.setOpcode(AVM::F7ST16_POST);
-        MI.addOperand(MCOperand::createReg(compactRegister(PointerIndex)));
-        MI.addOperand(MCOperand::createReg(
-            static_cast<MCRegister>(AVM::R0 + DataIndex)));
-      }
-      Size = 2;
-      return Success;
+        Size = 2;
+        return Success;
       }
     }
 
@@ -702,7 +753,8 @@ public:
         return Fail;
       }
       MI.setOpcode(AVM::Conditions[It->Code].CSet);
-      MI.addOperand(MCOperand::createReg(generalPointerRegister(Secondary & 7)));
+      MI.addOperand(
+          MCOperand::createReg(generalPointerRegister(Secondary & 7)));
       Size = 2;
       return Success;
     }
@@ -717,16 +769,17 @@ public:
       const uint8_t Secondary = Bytes[1];
       const auto Conditions = ArrayRef(AVMCC::Encodings);
       const auto It = llvm::find_if(Conditions, [=](const auto &Entry) {
-        return Entry.CMovPage == Prefix &&
-               Entry.CMovBase == (Secondary & 0xc0);
+        return Entry.CMovPage == Prefix && Entry.CMovBase == (Secondary & 0xc0);
       });
       if (It == Conditions.end()) {
         Size = 1;
         return Fail;
       }
       MI.setOpcode(AVM::Conditions[It->Code].CMov);
-      MI.addOperand(MCOperand::createReg(generalPointerRegister((Secondary >> 3) & 7)));
-      MI.addOperand(MCOperand::createReg(generalPointerRegister(Secondary & 7)));
+      MI.addOperand(
+          MCOperand::createReg(generalPointerRegister((Secondary >> 3) & 7)));
+      MI.addOperand(
+          MCOperand::createReg(generalPointerRegister(Secondary & 7)));
       Size = 2;
       return Success;
     }
@@ -744,10 +797,8 @@ public:
       const unsigned D = Secondary >> 3;
       const unsigned S = Secondary & 7;
       MI.setOpcode(AVM::MUL16);
-      MI.addOperand(MCOperand::createReg(
-          static_cast<MCRegister>(AVM::R0 + D)));
-      MI.addOperand(MCOperand::createReg(
-          static_cast<MCRegister>(AVM::R0 + S)));
+      MI.addOperand(MCOperand::createReg(static_cast<MCRegister>(AVM::R0 + D)));
+      MI.addOperand(MCOperand::createReg(static_cast<MCRegister>(AVM::R0 + S)));
       Size = 2;
       return Success;
     }
@@ -770,15 +821,16 @@ public:
       } else {
         if (Secondary >= 0x40) {
           MI.setOpcode(AVM::LDSP8U_COMPACT);
-          MI.addOperand(MCOperand::createReg(
-              compactRegister((Secondary - 0x40) & 3)));
+          MI.addOperand(
+              MCOperand::createReg(compactRegister((Secondary - 0x40) & 3)));
           MI.addOperand(MCOperand::createImm((Secondary - 0x40) / 4));
           Size = 2;
           return Success;
         }
         const unsigned Family = Secondary & 0x30;
-        MI.setOpcode(Family == 0x10 ? AVM::MULU8W
-                     : Family == 0x20 ? AVM::MULS8W : AVM::MULSU8W);
+        MI.setOpcode(Family == 0x10   ? AVM::MULU8W
+                     : Family == 0x20 ? AVM::MULS8W
+                                      : AVM::MULSU8W);
         const unsigned Matrix = Secondary & 0x0f;
         MI.addOperand(MCOperand::createReg(compactRegister(Matrix / 4)));
         MI.addOperand(MCOperand::createReg(compactRegister(Matrix & 3)));
@@ -826,9 +878,9 @@ public:
 
     if (Bytes[0] <= 0xaf) {
       switch (Bytes[0] & 0xf0) {
-#define AVM_COMPACT_MATRIX(Opcode, Base)                                        \
+#define AVM_COMPACT_MATRIX(Opcode, Base)                                       \
   case Base:                                                                   \
-    MI.setOpcode(AVM::Opcode);                                                  \
+    MI.setOpcode(AVM::Opcode);                                                 \
     break;
 #include "MCTargetDesc/AVMOpcodeEncodings.def"
       default:
@@ -854,11 +906,10 @@ public:
       else
         MI.setOpcode(AVM::CMPIS8);
       MI.addOperand(MCOperand::createReg(compactRegister(Opcode & 3)));
-      const int64_t Immediate = IsLDI16
-                                    ? Bytes[1] | (uint16_t(Bytes[2]) << 8)
-                                    : (Opcode >= 0xc8 && Bytes[1] & 0x80
-                                           ? int64_t(Bytes[1]) - 256
-                                           : Bytes[1]);
+      const int64_t Immediate =
+          IsLDI16 ? Bytes[1] | (uint16_t(Bytes[2]) << 8)
+                  : (Opcode >= 0xc8 && Bytes[1] & 0x80 ? int64_t(Bytes[1]) - 256
+                                                       : Bytes[1]);
       MI.addOperand(MCOperand::createImm(Immediate));
       Size = IsLDI16 ? 3 : 2;
       return Success;
@@ -883,8 +934,10 @@ public:
         MI.setOpcode(AVM::SYS);
         MI.addOperand(MCOperand::createImm(Bytes[1]));
       } else {
-        MI.setOpcode(Cond ? AVM::Conditions[Cond->Code].Branch8
-                          : Opcode == Encoding::Jump8 ? AVM::JMP8 : AVM::CALL8);
+        if (Cond)
+          MI.setOpcode(AVM::Conditions[Cond->Code].Branch8);
+        else
+          MI.setOpcode(Opcode == Encoding::Jump8 ? AVM::JMP8 : AVM::CALL8);
         addDirectControlTarget(MI, Displacement, Address, Encoding::ShortSize,
                                /*OperandSize=*/1, /*IsRelative=*/true);
       }
@@ -896,12 +949,14 @@ public:
         Cond || Opcode == Encoding::Jump16 || Opcode == Encoding::Call16) {
       if (Bytes.size() < Encoding::LongSize)
         return Fail;
-      MI.setOpcode(Cond ? AVM::Conditions[Cond->Code].Branch16
-                        : Opcode == Encoding::Jump16 ? AVM::JMP16
-                                                     : AVM::CALL16);
+      if (Cond)
+        MI.setOpcode(AVM::Conditions[Cond->Code].Branch16);
+      else
+        MI.setOpcode(Opcode == Encoding::Jump16 ? AVM::JMP16 : AVM::CALL16);
       addDirectControlTarget(
-          MI, int64_t(uint16_t(Bytes[1]) | (uint16_t(Bytes[2]) << 8)) -
-                  ((Bytes[2] & 0x80) ? 65536 : 0),
+          MI,
+          int64_t(uint16_t(Bytes[1]) | (uint16_t(Bytes[2]) << 8)) -
+              ((Bytes[2] & 0x80) ? 65536 : 0),
           Address, Encoding::LongSize, /*OperandSize=*/2,
           /*IsRelative=*/true);
       Size = Encoding::LongSize;
@@ -912,10 +967,10 @@ public:
       if (Bytes.size() < Encoding::FarSize)
         return Fail;
       MI.setOpcode(Opcode == Encoding::JumpFar ? AVM::JMPF : AVM::CALLF);
-      addDirectControlTarget(MI, Bytes[1] | uint32_t(Bytes[2]) << 8 |
-                                     uint32_t(Bytes[3]) << 16,
-                             Address, Encoding::FarSize, AVM::ProgramAddressSize,
-                             /*IsRelative=*/false);
+      addDirectControlTarget(
+          MI, Bytes[1] | uint32_t(Bytes[2]) << 8 | uint32_t(Bytes[3]) << 16,
+          Address, Encoding::FarSize, AVM::ProgramAddressSize,
+          /*IsRelative=*/false);
       Size = Encoding::FarSize;
       return Success;
     }
@@ -990,14 +1045,14 @@ public:
 } // namespace
 
 static MCDisassembler *createAVMDisassembler(const Target &,
-                                              const MCSubtargetInfo &STI,
-                                              MCContext &Ctx) {
+                                             const MCSubtargetInfo &STI,
+                                             MCContext &Ctx) {
   return new AVMDisassembler(STI, Ctx);
 }
 
 extern "C" LLVM_ABI LLVM_EXTERNAL_VISIBILITY void
 LLVMInitializeAVMDisassembler() {
   TargetRegistry::RegisterMCDisassembler(getTheAVMTarget(),
-                                          createAVMDisassembler);
+                                         createAVMDisassembler);
   TargetRegistry::RegisterMCSymbolizer(getTheAVMTarget(), createAVMSymbolizer);
 }

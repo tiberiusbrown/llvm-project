@@ -1,4 +1,4 @@
-//===-- AVMMCInstLower.h - Lower AVM MachineInstr to MCInst ----*- C++ -*-===//
+//===- AVMMCInstLower.h - Lower AVM MachineInstr to MCInst ------*- C++ -*-===//
 
 #ifndef LLVM_LIB_TARGET_AVM_AVMMCINSTLOWER_H
 #define LLVM_LIB_TARGET_AVM_AVMMCINSTLOWER_H
@@ -21,4 +21,4 @@ public:
 };
 } // namespace llvm
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_AVMMCINSTLOWER_H

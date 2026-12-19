@@ -1,4 +1,4 @@
-//===-- AVMRegisterInfo.cpp - AVM register information -------------------===//
+//===- AVMRegisterInfo.cpp - AVM register information ---------------------===//
 
 #include "AVMRegisterInfo.h"
 #include "AVM.h"
@@ -62,10 +62,9 @@ bool AVMRegisterInfo::getRegAllocationHints(
     return HardHints;
   if (Def->getOpcode() == AVM::PROG_ADDR_PSEUDO &&
       !MF.getFunction().hasOptSize() &&
-      any_of(MRI.use_nodbg_instructions(VirtReg),
-             [&](const MachineInstr &Use) {
-               return Use.getParent() != Def->getParent();
-             })) {
+      any_of(MRI.use_nodbg_instructions(VirtReg), [&](const MachineInstr &Use) {
+        return Use.getParent() != Def->getParent();
+      })) {
     // A retained program base does not need compact scalar encodings. Keep
     // upper words available for loop masks, shifts and counters instead of
     // rematerializing the base when those operations compete for the pair.
@@ -114,8 +113,9 @@ AVMRegisterInfo::getCalleeSavedRegs(const MachineFunction *MF) const {
   return CSR_AVM_SaveList;
 }
 
-const uint32_t *AVMRegisterInfo::getCallPreservedMask(const MachineFunction &,
-                                                   CallingConv::ID CC) const {
+const uint32_t *
+AVMRegisterInfo::getCallPreservedMask(const MachineFunction &,
+                                      CallingConv::ID CC) const {
   if (CC == CallingConv::PreserveNone)
     return CSR_AVM_PreserveNone_CALL_RegMask;
   return CSR_AVM_CALL_RegMask;
@@ -224,8 +224,7 @@ bool AVMRegisterInfo::shouldCoalesce(MachineInstr *MI,
             if (Def.getOpcode() == AVM::PROG_ADDR_PSEUDO &&
                 !MRI.hasOneNonDBGUse(Address))
               return false;
-            if (Def.isFullCopy() ||
-                Def.getOpcode() == AVM::PROG_CANON_PSEUDO)
+            if (Def.isFullCopy() || Def.getOpcode() == AVM::PROG_CANON_PSEUDO)
               Worklist.push_back(Def.getOperand(1).getReg());
             else if (Def.getOpcode() == AVM::PROG_ADD_PSEUDO ||
                      Def.getOpcode() == AVM::ADD32_PSEUDO) {
@@ -336,15 +335,15 @@ bool AVMRegisterInfo::eliminateFrameIndex(MachineBasicBlock::iterator MI,
                             .addReg(Address, AddressState)
                             .addImm(Displacement));
   };
-  auto BuildDisplacedStore =
-      [&](unsigned StoreOpcode, Register Address, int64_t Displacement,
-          Register Src, RegState AddressState = RegState::NoFlags,
-          RegState SrcState = RegState::NoFlags) {
-        return CloneMemRefs(BuildMI(MBB, MI, DL, TII.get(StoreOpcode))
-                                .addReg(Address, AddressState)
-                                .addImm(Displacement)
-                                .addReg(Src, SrcState));
-      };
+  auto BuildDisplacedStore = [&](unsigned StoreOpcode, Register Address,
+                                 int64_t Displacement, Register Src,
+                                 RegState AddressState = RegState::NoFlags,
+                                 RegState SrcState = RegState::NoFlags) {
+    return CloneMemRefs(BuildMI(MBB, MI, DL, TII.get(StoreOpcode))
+                            .addReg(Address, AddressState)
+                            .addImm(Displacement)
+                            .addReg(Src, SrcState));
+  };
   auto GetScratch = [&]() {
     assert(RS && "AVM far frame stores require register scavenging");
     Register Scratch =
@@ -367,8 +366,8 @@ bool AVMRegisterInfo::eliminateFrameIndex(MachineBasicBlock::iterator MI,
     if (Opcode == AVM::STACK_LOAD16_PSEUDO)
       BuildDisplacedLoad(AVM::DPLD16, Old.getOperand(0).getReg(), Base, Offset);
     else
-      BuildDisplacedStore(AVM::DPST16, Base, Offset,
-                          Old.getOperand(2).getReg(), RegState::NoFlags,
+      BuildDisplacedStore(AVM::DPST16, Base, Offset, Old.getOperand(2).getReg(),
+                          RegState::NoFlags,
                           getKillRegState(Old.getOperand(2).isKill()));
     Old.eraseFromParent();
     return true;
@@ -496,13 +495,13 @@ bool AVMRegisterInfo::eliminateFrameIndex(MachineBasicBlock::iterator MI,
         BuildDisplacedLoad(AVM::DPLD8U, Hi, Address, 2);
         BuildDisplacedLoad(AVM::DPLD16, Lo, Address, 0, RegState::Kill);
       } else {
-        BuildDisplacedStore(AVM::DPST16, Address, 0, Lo,
-                            RegState::NoFlags, SrcFlags)
+        BuildDisplacedStore(AVM::DPST16, Address, 0, Lo, RegState::NoFlags,
+                            SrcFlags)
             .addReg(ValueReg, SrcFlags | RegState::Implicit);
         BuildDisplacedStore(AVM::DPST8, Address, 2, Hi, RegState::Kill,
                             SrcFlags | getKillRegState(IsKill))
-            .addReg(ValueReg, SrcFlags | RegState::Implicit |
-                                  getKillRegState(IsKill));
+            .addReg(ValueReg,
+                    SrcFlags | RegState::Implicit | getKillRegState(IsKill));
       }
     } else if (IsLoad)
       CloneMemRefs(BuildMI(MBB, MI, DL, TII.get(AVM::LD32), ValueReg)

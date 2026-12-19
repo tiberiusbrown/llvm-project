@@ -1,4 +1,4 @@
-//===-- AVMTargetObjectFile.cpp - AVM ELF section lowering ---------------===//
+//===- AVMTargetObjectFile.cpp - AVM ELF section lowering -----------------===//
 
 #include "AVMTargetObjectFile.h"
 #include "llvm/BinaryFormat/AVM.h"
@@ -29,14 +29,16 @@ static MCSection *prepareStructorSection(MCSection *Section) {
   return Section;
 }
 
-MCSection *AVMTargetObjectFile::getStaticCtorSection(
-    unsigned Priority, const MCSymbol *KeySym) const {
+MCSection *
+AVMTargetObjectFile::getStaticCtorSection(unsigned Priority,
+                                          const MCSymbol *KeySym) const {
   return prepareStructorSection(
       TargetLoweringObjectFileELF::getStaticCtorSection(Priority, KeySym));
 }
 
-MCSection *AVMTargetObjectFile::getStaticDtorSection(
-    unsigned Priority, const MCSymbol *KeySym) const {
+MCSection *
+AVMTargetObjectFile::getStaticDtorSection(unsigned Priority,
+                                          const MCSymbol *KeySym) const {
   return prepareStructorSection(
       TargetLoweringObjectFileELF::getStaticDtorSection(Priority, KeySym));
 }
@@ -113,8 +115,8 @@ MCSection *AVMTargetObjectFile::classifySection(MCSection *Section,
   if (!(Flags & ELF::SHF_ALLOC))
     return Section;
 
-  const bool IsDataSpace = Class == AVMSectionClass::Data ||
-                           Class == AVMSectionClass::Flash;
+  const bool IsDataSpace =
+      Class == AVMSectionClass::Data || Class == AVMSectionClass::Flash;
   const unsigned RequiredSpaceFlag =
       IsDataSpace ? ELF::SHF_AVM_DATASPACE : ELF::SHF_AVM_PROGSPACE;
   const unsigned OppositeSpaceFlag =
@@ -203,8 +205,8 @@ MCSection *AVMTargetObjectFile::SelectSectionForGlobal(
     if (!Kind.isMergeableCString() && !Kind.isMergeableConst())
       Kind = SectionKind::getReadOnly();
     return classifySection(
-        moveToFlash(TargetLoweringObjectFileELF::SelectSectionForGlobal(
-            GO, Kind, TM)),
+        moveToFlash(
+            TargetLoweringObjectFileELF::SelectSectionForGlobal(GO, Kind, TM)),
         AVMSectionClass::Flash);
   }
   Kind = getAVMSectionKind(GO, Kind);

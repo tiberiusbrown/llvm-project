@@ -1,12 +1,12 @@
-//===-- AVM.td - Top-level AVM target definition -----------*- tablegen -*-===//
+//===- AVM.td - Top-level AVM target definition ------------*- tablegen -*-===//
 
 include "llvm/Target/Target.td"
 include "AVMRegisterInfo.td"
 include "AVMInstrInfo.td"
 include "AVMCallingConv.td"
 
-// Target.td requires a pointer-like register remapping while it generates MC
-// metadata.  This creates no AVM source mnemonic, parser rule, or encoding.
+// Use AVMGeneralReg for generic MachineInstr pseudos' ptr_rc operands, which
+// represent 16-bit data pointers on AVM.
 defm : RemapAllTargetPseudoPointerOperands<AVMGeneralReg>;
 
 def FeatureV1 : SubtargetFeature<"v1", "IsV1", "true",

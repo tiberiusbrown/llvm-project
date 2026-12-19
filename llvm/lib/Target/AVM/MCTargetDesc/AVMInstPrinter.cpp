@@ -1,8 +1,10 @@
+//===- AVMInstPrinter.cpp - AVM assembly printer --------------------------===//
+
 #include "AVMInstPrinter.h"
 #include "MCTargetDesc/AVMMCTargetDesc.h"
-#include "llvm/MC/MCAsmInfo.h"
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/SmallString.h"
+#include "llvm/MC/MCAsmInfo.h"
 #include "llvm/MC/MCInst.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/Format.h"
@@ -12,208 +14,376 @@ using namespace llvm;
 std::pair<const char *, uint64_t>
 AVMInstPrinter::getMnemonic(const MCInst &MI) const {
   switch (MI.getOpcode()) {
-  case AVM::MOV: return {"mov", 0};
+  case AVM::MOV:
+    return {"mov", 0};
   case AVM::MOV32:
-  case AVM::MOV32_F2: return {"mov32", 0};
+  case AVM::MOV32_F2:
+    return {"mov32", 0};
   case AVM::FSQRT_MC:
-  case AVM::FSQRT: return {"fsqrt", 0};
+  case AVM::FSQRT:
+    return {"fsqrt", 0};
   case AVM::FTRUNC_MC:
-  case AVM::FTRUNC: return {"ftrunc", 0};
+  case AVM::FTRUNC:
+    return {"ftrunc", 0};
   case AVM::FFLOOR_MC:
-  case AVM::FFLOOR: return {"ffloor", 0};
+  case AVM::FFLOOR:
+    return {"ffloor", 0};
   case AVM::FCEIL_MC:
-  case AVM::FCEIL: return {"fceil", 0};
+  case AVM::FCEIL:
+    return {"fceil", 0};
   case AVM::FROUND_MC:
-  case AVM::FROUND: return {"fround", 0};
+  case AVM::FROUND:
+    return {"fround", 0};
   case AVM::FMOD_MC:
-  case AVM::FMOD: return {"fmod", 0};
+  case AVM::FMOD:
+    return {"fmod", 0};
   case AVM::FREMPIO2_MC:
-  case AVM::FREMPIO2: return {"frempio2", 0};
+  case AVM::FREMPIO2:
+    return {"frempio2", 0};
   case AVM::FMA_MC:
-  case AVM::FMA: return {"fma", 0};
-  case AVM::FPOLY: return {"fpoly", 0};
+  case AVM::FMA:
+    return {"fma", 0};
+  case AVM::FPOLY:
+    return {"fpoly", 0};
   case AVM::FADD_MC:
-  case AVM::FADD: return {"fadd", 0};
+  case AVM::FADD:
+    return {"fadd", 0};
   case AVM::FSUB_MC:
-  case AVM::FSUB: return {"fsub", 0};
+  case AVM::FSUB:
+    return {"fsub", 0};
   case AVM::FMUL_MC:
-  case AVM::FMUL: return {"fmul", 0};
+  case AVM::FMUL:
+    return {"fmul", 0};
   case AVM::FDIV_MC:
-  case AVM::FDIV: return {"fdiv", 0};
-  case AVM::FNEG: return {"fneg", 0};
-  case AVM::FABS: return {"fabs", 0};
+  case AVM::FDIV:
+    return {"fdiv", 0};
+  case AVM::FNEG:
+    return {"fneg", 0};
+  case AVM::FABS:
+    return {"fabs", 0};
   case AVM::S16TOF_MC:
-  case AVM::S16TOF: return {"s16tof", 0};
+  case AVM::S16TOF:
+    return {"s16tof", 0};
   case AVM::U16TOF_MC:
-  case AVM::U16TOF: return {"u16tof", 0};
+  case AVM::U16TOF:
+    return {"u16tof", 0};
   case AVM::FTOS16_MC:
-  case AVM::FTOS16: return {"ftos16", 0};
+  case AVM::FTOS16:
+    return {"ftos16", 0};
   case AVM::FTOU16_MC:
-  case AVM::FTOU16: return {"ftou16", 0};
+  case AVM::FTOU16:
+    return {"ftou16", 0};
   case AVM::S32TOF_MC:
-  case AVM::S32TOF: return {"s32tof", 0};
+  case AVM::S32TOF:
+    return {"s32tof", 0};
   case AVM::U32TOF_MC:
-  case AVM::U32TOF: return {"u32tof", 0};
+  case AVM::U32TOF:
+    return {"u32tof", 0};
   case AVM::FTOS32_MC:
-  case AVM::FTOS32: return {"ftos32", 0};
+  case AVM::FTOS32:
+    return {"ftos32", 0};
   case AVM::FTOU32_MC:
-  case AVM::FTOU32: return {"ftou32", 0};
+  case AVM::FTOU32:
+    return {"ftou32", 0};
   case AVM::FCMP_MC:
-  case AVM::FCMP: return {"fcmp", 0};
-  case AVM::MOV_RR: return {"mov", 0};
-  case AVM::CMP_RR: return {"cmp", 0};
-  case AVM::ADD_RR: return {"add", 0};
-  case AVM::SUB_RR: return {"sub", 0};
-  case AVM::AND_RR: return {"and", 0};
-  case AVM::OR_RR: return {"or", 0};
-  case AVM::XOR_RR: return {"xor", 0};
-  case AVM::MUL16: return {"mul16", 0};
-  case AVM::UDIV16: return {"udiv16", 0};
-  case AVM::UREM16: return {"urem16", 0};
-  case AVM::SDIV16: return {"sdiv16", 0};
-  case AVM::SREM16: return {"srem16", 0};
-  case AVM::ZEXT8: return {"zext8", 0};
-  case AVM::SWAP8: return {"swap8", 0};
-  case AVM::GETSP: return {"getsp", 0};
-  case AVM::SETSP: return {"setsp", 0};
-  case AVM::LSL16_1: return {"lsl16.1", 0};
-  case AVM::LSR16_1: return {"lsr16.1", 0};
-  case AVM::ASR16_1: return {"asr16.1", 0};
-  case AVM::SHL16V: return {"shl16v", 0};
-  case AVM::LSR16V: return {"lsr16v", 0};
-  case AVM::ASR16V: return {"asr16v", 0};
-  case AVM::LSL16I: return {"lsl16i", 0};
-  case AVM::LSR16I: return {"lsr16i", 0};
-  case AVM::ASR16I: return {"asr16i", 0};
-  case AVM::NOT16: return {"not16", 0};
-  case AVM::TST8: return {"tst8", 0};
-  case AVM::INC16: return {"inc16", 0};
-  case AVM::DEC16: return {"dec16", 0};
-  case AVM::BSWAP16: return {"bswap16", 0};
-  case AVM::TST16: return {"tst16", 0};
-  case AVM::MUL8: return {"mul8", 0};
-  case AVM::SEXT8: return {"sext8", 0};
-  case AVM::NEG16: return {"neg16", 0};
-  case AVM::CSET_EQ: return {"cset.eq", 0};
-  case AVM::CSET_NE: return {"cset.ne", 0};
-  case AVM::CSET_ULT: return {"cset.ult", 0};
-  case AVM::CSET_UGE: return {"cset.uge", 0};
-  case AVM::CSET_SLT: return {"cset.slt", 0};
-  case AVM::CSET_SGE: return {"cset.sge", 0};
-  case AVM::CMOV_EQ: return {"cmov.eq", 0};
-  case AVM::CMOV_NE: return {"cmov.ne", 0};
-  case AVM::CMOV_ULT: return {"cmov.ult", 0};
-  case AVM::CMOV_UGE: return {"cmov.uge", 0};
-  case AVM::CMOV_SLT: return {"cmov.slt", 0};
-  case AVM::CMOV_SGE: return {"cmov.sge", 0};
-  case AVM::ADD: return {"add", 0};
-  case AVM::SUB: return {"sub", 0};
-  case AVM::CMP: return {"cmp", 0};
-  case AVM::LD8U: return {"ld8u", 0};
-  case AVM::ST8: return {"st8", 0};
-  case AVM::F3ST8: return {"st8", 0};
-  case AVM::F6ST8_POST: return {"st8", 0};
-  case AVM::F5LD8U: return {"ld8u", 0};
-  case AVM::F5LD16: return {"ld16", 0};
-  case AVM::F5ST16: return {"st16", 0};
-  case AVM::F7LD8U_POST: return {"ld8u", 0};
-  case AVM::F7LD16_POST: return {"ld16", 0};
-  case AVM::F7ST16_POST: return {"st16", 0};
-  case AVM::DPLD8U: return {"ld8u", 0};
-  case AVM::DPLD16: return {"ld16", 0};
-  case AVM::DPST8: return {"st8", 0};
-  case AVM::DPST16: return {"st16", 0};
-  case AVM::ADD32: return {"add32", 0};
-  case AVM::SUB32: return {"sub32", 0};
-  case AVM::LSR32_1: return {"lsr32.1", 0};
-  case AVM::ASR32_1: return {"asr32.1", 0};
-  case AVM::BOOL: return {"bool", 0};
-  case AVM::MULU8W: return {"mulu8.w", 0};
-  case AVM::MULS8W: return {"muls8.w", 0};
-  case AVM::MULSU8W: return {"mulsu8.w", 0};
-  case AVM::LD16: return {"ld16", 0};
-  case AVM::ST16: return {"st16", 0};
-  case AVM::AND: return {"and", 0};
-  case AVM::OR: return {"or", 0};
-  case AVM::XOR: return {"xor", 0};
-  case AVM::PUSH16: return {"push16", 0};
-  case AVM::POP16: return {"pop16", 0};
+  case AVM::FCMP:
+    return {"fcmp", 0};
+  case AVM::MOV_RR:
+    return {"mov", 0};
+  case AVM::CMP_RR:
+    return {"cmp", 0};
+  case AVM::ADD_RR:
+    return {"add", 0};
+  case AVM::SUB_RR:
+    return {"sub", 0};
+  case AVM::AND_RR:
+    return {"and", 0};
+  case AVM::OR_RR:
+    return {"or", 0};
+  case AVM::XOR_RR:
+    return {"xor", 0};
+  case AVM::MUL16:
+    return {"mul16", 0};
+  case AVM::UDIV16:
+    return {"udiv16", 0};
+  case AVM::UREM16:
+    return {"urem16", 0};
+  case AVM::SDIV16:
+    return {"sdiv16", 0};
+  case AVM::SREM16:
+    return {"srem16", 0};
+  case AVM::ZEXT8:
+    return {"zext8", 0};
+  case AVM::SWAP8:
+    return {"swap8", 0};
+  case AVM::GETSP:
+    return {"getsp", 0};
+  case AVM::SETSP:
+    return {"setsp", 0};
+  case AVM::LSL16_1:
+    return {"lsl16.1", 0};
+  case AVM::LSR16_1:
+    return {"lsr16.1", 0};
+  case AVM::ASR16_1:
+    return {"asr16.1", 0};
+  case AVM::SHL16V:
+    return {"shl16v", 0};
+  case AVM::LSR16V:
+    return {"lsr16v", 0};
+  case AVM::ASR16V:
+    return {"asr16v", 0};
+  case AVM::LSL16I:
+    return {"lsl16i", 0};
+  case AVM::LSR16I:
+    return {"lsr16i", 0};
+  case AVM::ASR16I:
+    return {"asr16i", 0};
+  case AVM::NOT16:
+    return {"not16", 0};
+  case AVM::TST8:
+    return {"tst8", 0};
+  case AVM::INC16:
+    return {"inc16", 0};
+  case AVM::DEC16:
+    return {"dec16", 0};
+  case AVM::BSWAP16:
+    return {"bswap16", 0};
+  case AVM::TST16:
+    return {"tst16", 0};
+  case AVM::MUL8:
+    return {"mul8", 0};
+  case AVM::SEXT8:
+    return {"sext8", 0};
+  case AVM::NEG16:
+    return {"neg16", 0};
+  case AVM::CSET_EQ:
+    return {"cset.eq", 0};
+  case AVM::CSET_NE:
+    return {"cset.ne", 0};
+  case AVM::CSET_ULT:
+    return {"cset.ult", 0};
+  case AVM::CSET_UGE:
+    return {"cset.uge", 0};
+  case AVM::CSET_SLT:
+    return {"cset.slt", 0};
+  case AVM::CSET_SGE:
+    return {"cset.sge", 0};
+  case AVM::CMOV_EQ:
+    return {"cmov.eq", 0};
+  case AVM::CMOV_NE:
+    return {"cmov.ne", 0};
+  case AVM::CMOV_ULT:
+    return {"cmov.ult", 0};
+  case AVM::CMOV_UGE:
+    return {"cmov.uge", 0};
+  case AVM::CMOV_SLT:
+    return {"cmov.slt", 0};
+  case AVM::CMOV_SGE:
+    return {"cmov.sge", 0};
+  case AVM::ADD:
+    return {"add", 0};
+  case AVM::SUB:
+    return {"sub", 0};
+  case AVM::CMP:
+    return {"cmp", 0};
+  case AVM::LD8U:
+    return {"ld8u", 0};
+  case AVM::ST8:
+    return {"st8", 0};
+  case AVM::F3ST8:
+    return {"st8", 0};
+  case AVM::F6ST8_POST:
+    return {"st8", 0};
+  case AVM::F5LD8U:
+    return {"ld8u", 0};
+  case AVM::F5LD16:
+    return {"ld16", 0};
+  case AVM::F5ST16:
+    return {"st16", 0};
+  case AVM::F7LD8U_POST:
+    return {"ld8u", 0};
+  case AVM::F7LD16_POST:
+    return {"ld16", 0};
+  case AVM::F7ST16_POST:
+    return {"st16", 0};
+  case AVM::DPLD8U:
+    return {"ld8u", 0};
+  case AVM::DPLD16:
+    return {"ld16", 0};
+  case AVM::DPST8:
+    return {"st8", 0};
+  case AVM::DPST16:
+    return {"st16", 0};
+  case AVM::ADD32:
+    return {"add32", 0};
+  case AVM::SUB32:
+    return {"sub32", 0};
+  case AVM::LSR32_1:
+    return {"lsr32.1", 0};
+  case AVM::ASR32_1:
+    return {"asr32.1", 0};
+  case AVM::BOOL:
+    return {"bool", 0};
+  case AVM::MULU8W:
+    return {"mulu8.w", 0};
+  case AVM::MULS8W:
+    return {"muls8.w", 0};
+  case AVM::MULSU8W:
+    return {"mulsu8.w", 0};
+  case AVM::LD16:
+    return {"ld16", 0};
+  case AVM::ST16:
+    return {"st16", 0};
+  case AVM::AND:
+    return {"and", 0};
+  case AVM::OR:
+    return {"or", 0};
+  case AVM::XOR:
+    return {"xor", 0};
+  case AVM::PUSH16:
+    return {"push16", 0};
+  case AVM::POP16:
+    return {"pop16", 0};
   case AVM::JMPF:
     return {"jmpf", 0};
   case AVM::CALLF:
     return {"callf", 0};
-  case AVM::JMP16: return {"jmp16", 0};
-  case AVM::CALL16: return {"call16", 0};
-  case AVM::JMPP: return {"jmpp", 0};
-  case AVM::CALLP: return {"callp", 0};
-  case AVM::RET: return {"ret", 0};
-  case AVM::BREQ8: return {"breq8", 0};
-  case AVM::BRNE8: return {"brne8", 0};
-  case AVM::BRULT8: return {"brult8", 0};
-  case AVM::BRSLT8: return {"brslt8", 0};
-  case AVM::BRUGE8: return {"bruge8", 0};
-  case AVM::BRSGE8: return {"brsge8", 0};
-  case AVM::BREQ16: return {"breq16", 0};
-  case AVM::BRNE16: return {"brne16", 0};
-  case AVM::BRULT16: return {"brult16", 0};
-  case AVM::BRUGE16: return {"bruge16", 0};
-  case AVM::BRSLT16: return {"brslt16", 0};
-  case AVM::BRSGE16: return {"brsge16", 0};
-  case AVM::RELAX_JMP: return {"jmp", 0};
-  case AVM::RELAX_CALL: return {"call", 0};
-  case AVM::RELAX_BR_EQ: return {"breq", 0};
-  case AVM::RELAX_BR_NE: return {"brne", 0};
-  case AVM::RELAX_BR_ULT: return {"brult", 0};
-  case AVM::RELAX_BR_UGE: return {"bruge", 0};
-  case AVM::RELAX_BR_SLT: return {"brslt", 0};
-  case AVM::RELAX_BR_SGE: return {"brsge", 0};
-  case AVM::JMP8: return {"jmp8", 0};
-  case AVM::CALL8: return {"call8", 0};
-  case AVM::ADJSP: return {"adjsp", 0};
-  case AVM::SYS: return {"sys", 0};
-  case AVM::LDI8: return {"ldi8", 0};
-  case AVM::LDI16: return {"ldi16", 0};
-  case AVM::ADDIS8: return {"addi.s8", 0};
-  case AVM::CMPIS8: return {"cmpi.s8", 0};
-  case AVM::COLDLDI8: return {"ldi8", 0};
-  case AVM::COLDLDI16: return {"ldi16", 0};
-  case AVM::COLDADDIS8: return {"addi.s8", 0};
-  case AVM::COLDCMPIS8: return {"cmpi.s8", 0};
-  case AVM::LEASP: return {"leasp", 0};
-  case AVM::LDSP8U: return {"ldsp8u", 0};
-  case AVM::LDSP8U_COMPACT: return {"ldsp8u", 0};
-  case AVM::LDSP8S: return {"ldsp8s", 0};
-  case AVM::STSP8: return {"stsp8", 0};
-  case AVM::STSP8_COMPACT: return {"stsp8", 0};
-  case AVM::LDSP16: return {"ldsp16", 0};
-  case AVM::STSP16: return {"stsp16", 0};
-  case AVM::LDSP16_COMPACT: return {"ldsp16", 0};
-  case AVM::STSP16_COMPACT: return {"stsp16", 0};
+  case AVM::JMP16:
+    return {"jmp16", 0};
+  case AVM::CALL16:
+    return {"call16", 0};
+  case AVM::JMPP:
+    return {"jmpp", 0};
+  case AVM::CALLP:
+    return {"callp", 0};
+  case AVM::RET:
+    return {"ret", 0};
+  case AVM::BREQ8:
+    return {"breq8", 0};
+  case AVM::BRNE8:
+    return {"brne8", 0};
+  case AVM::BRULT8:
+    return {"brult8", 0};
+  case AVM::BRSLT8:
+    return {"brslt8", 0};
+  case AVM::BRUGE8:
+    return {"bruge8", 0};
+  case AVM::BRSGE8:
+    return {"brsge8", 0};
+  case AVM::BREQ16:
+    return {"breq16", 0};
+  case AVM::BRNE16:
+    return {"brne16", 0};
+  case AVM::BRULT16:
+    return {"brult16", 0};
+  case AVM::BRUGE16:
+    return {"bruge16", 0};
+  case AVM::BRSLT16:
+    return {"brslt16", 0};
+  case AVM::BRSGE16:
+    return {"brsge16", 0};
+  case AVM::RELAX_JMP:
+    return {"jmp", 0};
+  case AVM::RELAX_CALL:
+    return {"call", 0};
+  case AVM::RELAX_BR_EQ:
+    return {"breq", 0};
+  case AVM::RELAX_BR_NE:
+    return {"brne", 0};
+  case AVM::RELAX_BR_ULT:
+    return {"brult", 0};
+  case AVM::RELAX_BR_UGE:
+    return {"bruge", 0};
+  case AVM::RELAX_BR_SLT:
+    return {"brslt", 0};
+  case AVM::RELAX_BR_SGE:
+    return {"brsge", 0};
+  case AVM::JMP8:
+    return {"jmp8", 0};
+  case AVM::CALL8:
+    return {"call8", 0};
+  case AVM::ADJSP:
+    return {"adjsp", 0};
+  case AVM::SYS:
+    return {"sys", 0};
+  case AVM::LDI8:
+    return {"ldi8", 0};
+  case AVM::LDI16:
+    return {"ldi16", 0};
+  case AVM::ADDIS8:
+    return {"addi.s8", 0};
+  case AVM::CMPIS8:
+    return {"cmpi.s8", 0};
+  case AVM::COLDLDI8:
+    return {"ldi8", 0};
+  case AVM::COLDLDI16:
+    return {"ldi16", 0};
+  case AVM::COLDADDIS8:
+    return {"addi.s8", 0};
+  case AVM::COLDCMPIS8:
+    return {"cmpi.s8", 0};
+  case AVM::LEASP:
+    return {"leasp", 0};
+  case AVM::LDSP8U:
+    return {"ldsp8u", 0};
+  case AVM::LDSP8U_COMPACT:
+    return {"ldsp8u", 0};
+  case AVM::LDSP8S:
+    return {"ldsp8s", 0};
+  case AVM::STSP8:
+    return {"stsp8", 0};
+  case AVM::STSP8_COMPACT:
+    return {"stsp8", 0};
+  case AVM::LDSP16:
+    return {"ldsp16", 0};
+  case AVM::STSP16:
+    return {"stsp16", 0};
+  case AVM::LDSP16_COMPACT:
+    return {"ldsp16", 0};
+  case AVM::STSP16_COMPACT:
+    return {"stsp16", 0};
   case AVM::LDM8U:
-  case AVM::LDM8U_PAGED: return {"ldm8u", 0};
+  case AVM::LDM8U_PAGED:
+    return {"ldm8u", 0};
   case AVM::STM8:
-  case AVM::STM8_PAGED: return {"stm8", 0};
+  case AVM::STM8_PAGED:
+    return {"stm8", 0};
   case AVM::LDM16:
-  case AVM::LDM16_PAGED: return {"ldm16", 0};
+  case AVM::LDM16_PAGED:
+    return {"ldm16", 0};
   case AVM::STM16:
-  case AVM::STM16_PAGED: return {"stm16", 0};
+  case AVM::STM16_PAGED:
+    return {"stm16", 0};
   case AVM::LDP8U:
-  case AVM::LDP8U_POST: return {"ldp8u", 0};
-  case AVM::LDP8S: return {"ldp8s", 0};
+  case AVM::LDP8U_POST:
+    return {"ldp8u", 0};
+  case AVM::LDP8S:
+    return {"ldp8s", 0};
   case AVM::LDP16:
-  case AVM::LDP16_POST: return {"ldp16", 0};
+  case AVM::LDP16_POST:
+    return {"ldp16", 0};
   case AVM::LDP24:
-  case AVM::LDP24_POST: return {"ldp24", 0};
+  case AVM::LDP24_POST:
+    return {"ldp24", 0};
   case AVM::LDP32:
-  case AVM::LDP32_POST: return {"ldp32", 0};
-  case AVM::CMP32: return {"cmp32", 0};
-  case AVM::LD32: return {"ld32", 0};
-  case AVM::ST32: return {"st32", 0};
-  case AVM::GPLD8U_POST: return {"ld8u", 0};
-  case AVM::GPLD16_POST: return {"ld16", 0};
-  case AVM::GPST8_POST: return {"st8", 0};
-  case AVM::GPST16_POST: return {"st16", 0};
-  case AVM::PROGPTR: return {".progptr", 0};
+  case AVM::LDP32_POST:
+    return {"ldp32", 0};
+  case AVM::CMP32:
+    return {"cmp32", 0};
+  case AVM::LD32:
+    return {"ld32", 0};
+  case AVM::ST32:
+    return {"st32", 0};
+  case AVM::GPLD8U_POST:
+    return {"ld8u", 0};
+  case AVM::GPLD16_POST:
+    return {"ld16", 0};
+  case AVM::GPST8_POST:
+    return {"st8", 0};
+  case AVM::GPST16_POST:
+    return {"st16", 0};
+  case AVM::PROGPTR:
+    return {".progptr", 0};
   default:
     return {"<unknown>", 0};
   }
@@ -221,11 +391,21 @@ AVMInstPrinter::getMnemonic(const MCInst &MI) const {
 
 void AVMInstPrinter::printCompactReg(MCRegister Reg, raw_ostream &OS) const {
   switch (Reg.id()) {
-  case AVM::R4: OS << "r4"; return;
-  case AVM::R5: OS << "r5"; return;
-  case AVM::R6: OS << "r6"; return;
-  case AVM::R7: OS << "r7"; return;
-  default: OS << "<bad-compact-reg>"; return;
+  case AVM::R4:
+    OS << "r4";
+    return;
+  case AVM::R5:
+    OS << "r5";
+    return;
+  case AVM::R6:
+    OS << "r6";
+    return;
+  case AVM::R7:
+    OS << "r7";
+    return;
+  default:
+    OS << "<bad-compact-reg>";
+    return;
   }
 }
 
@@ -314,7 +494,9 @@ void AVMInstPrinter::printInst(const MCInst *MI, uint64_t, StringRef Annot,
       SmallString<32> Literal;
       APFloat(APFloat::IEEEsingle(), APInt(32, Bits)).toString(Literal);
       OS << Literal;
-      if (!StringRef(Literal).contains('.') && !StringRef(Literal).contains('E') && !StringRef(Literal).contains('e'))
+      if (!StringRef(Literal).contains('.') &&
+          !StringRef(Literal).contains('E') &&
+          !StringRef(Literal).contains('e'))
         OS << ".0";
     }
     break;
@@ -686,14 +868,16 @@ void AVMInstPrinter::printInst(const MCInst *MI, uint64_t, StringRef Annot,
   case AVM::SYS:
     OS << '\t';
     switch (MI->getOperand(0).getImm()) {
-#define AVM_SYS_DEF(ID, AsmName, PseudoKind, Pseudo, IntrinsicKind,          \
-                    Intrinsic, CostKind, Cost)                               \
-  case ID:                                                                    \
-    OS << #AsmName;                                                           \
+#define AVM_SYS_DEF(ID, AsmName, PseudoKind, Pseudo, IntrinsicKind, Intrinsic, \
+                    CostKind, Cost)                                            \
+  case ID:                                                                     \
+    OS << #AsmName;                                                            \
     break;
 #include "AVMSystemCalls.inc"
 #undef AVM_SYS_DEF
-    default: OS << MI->getOperand(0).getImm(); break;
+    default:
+      OS << MI->getOperand(0).getImm();
+      break;
     }
     break;
   default:

@@ -1,3 +1,5 @@
+//===- AVMTargetInfo.cpp - AVM target registration ------------------------===//
+
 #include "AVMTargetInfo.h"
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/Compiler.h"

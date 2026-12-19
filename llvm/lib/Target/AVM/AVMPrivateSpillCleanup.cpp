@@ -1,4 +1,4 @@
-//===-- AVMPrivateSpillCleanup.cpp - Optimize allocated spill slots ---------===//
+//===- AVMPrivateSpillCleanup.cpp - Private spill cleanup -----------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -57,8 +57,7 @@ static std::optional<StackAccess> stackAccess(const MachineInstr &MI) {
     return std::nullopt;
   }
   unsigned FIOp = MI.mayLoad() ? 1 : 0;
-  if (!MI.getOperand(FIOp).isFI() ||
-      !MI.getOperand(FIOp + 1).isImm() ||
+  if (!MI.getOperand(FIOp).isFI() || !MI.getOperand(FIOp + 1).isImm() ||
       MI.getOperand(FIOp + 1).getImm() < 0)
     return std::nullopt;
   return StackAccess{MI.getOperand(FIOp).getIndex(),
@@ -71,8 +70,7 @@ static bool isBarrier(const MachineInstr &MI) {
   if (MI.isBundled())
     return true;
   return !MI.isCall() && !MI.isReturn() &&
-         !isAVMSystemService(MI.getOpcode()) &&
-         !MI.isMetaInstruction() &&
+         !isAVMSystemService(MI.getOpcode()) && !MI.isMetaInstruction() &&
          ((MI.hasUnmodeledSideEffects() && !MI.isTerminator()) ||
           (MI.mayLoadOrStore() &&
            (MI.memoperands_empty() ||
@@ -173,8 +171,8 @@ public:
                        It->second.Size == Access->Size;
           Register Dst = MI->getOperand(0).getReg(), Src;
           unsigned Value = Known ? It->second.Value : ++NextValue;
-          const auto &RC = Access->Size == 2 ? AVM::GPR16RegClass
-                                           : AVM::GPR32RegClass;
+          const auto &RC =
+              Access->Size == 2 ? AVM::GPR16RegClass : AVM::GPR32RegClass;
           if (Values.lookup(Dst) == Value)
             Src = Dst;
           else if (Known)
@@ -210,8 +208,8 @@ public:
 
         if ((MI->isCopy() || MI->getOpcode() == AVM::COPY16_PSEUDO ||
              MI->getOpcode() == AVM::COPY32_PSEUDO) &&
-            !MI->getOperand(1).isUndef() &&
-            !MI->getOperand(0).getSubReg() && !MI->getOperand(1).getSubReg()) {
+            !MI->getOperand(1).isUndef() && !MI->getOperand(0).getSubReg() &&
+            !MI->getOperand(1).getSubReg()) {
           Register Dst = MI->getOperand(0).getReg();
           Register Src = MI->getOperand(1).getReg();
           if (Values.count(Dst) && Values.count(Src)) {
@@ -227,14 +225,13 @@ public:
           if ((Access->Size == 2 || Access->Size == 4) &&
               !MI->getOperand(2).isUndef())
             Available[Access->FI] = {Access->Offset, Access->Size,
-                                    Values.lookup(MI->getOperand(2).getReg())};
+                                     Values.lookup(MI->getOperand(2).getReg())};
         }
         bool UnknownClobbers =
             MI->isBundled() ||
             (MI->isCall() && !isAVMSystemService(MI->getOpcode()) &&
-             none_of(MI->operands(), [](const MachineOperand &MO) {
-               return MO.isRegMask();
-             }));
+             none_of(MI->operands(),
+                     [](const MachineOperand &MO) { return MO.isRegMask(); }));
         for (auto &Entry : Values)
           if (UnknownClobbers || MI->modifiesRegister(Entry.first, &TRI))
             Entry.second = ++NextValue;
@@ -278,8 +275,8 @@ public:
           Use |= Unwritten;
         }
       }
-      Liveness[&MBB] = {
-          std::move(Use), std::move(Def), SmallBitVector(NumBytes)};
+      Liveness[&MBB] = {std::move(Use), std::move(Def),
+                        SmallBitVector(NumBytes)};
     }
     bool Again;
     do {

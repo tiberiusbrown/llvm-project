@@ -1,4 +1,4 @@
-//===-- AVMProgramMemoryWidening.cpp - Widen program loads ---------------===//
+//===- AVMProgramMemoryWidening.cpp - Widen program loads -----------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
@@ -232,7 +232,8 @@ static unsigned combineProgramLoadPairs(ArrayRef<BasicBlock *> Blocks,
 
     for (Value *V : Loads)
       if (V)
-        NumCombined += combineProgramLoadPair(cast<LoadInst>(V), ElementBits, DL);
+        NumCombined +=
+            combineProgramLoadPair(cast<LoadInst>(V), ElementBits, DL);
   }
   return NumCombined;
 }

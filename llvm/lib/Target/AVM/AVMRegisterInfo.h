@@ -1,4 +1,4 @@
-//===-- AVMRegisterInfo.h - AVM register information ----------*- C++ -*-===//
+//===- AVMRegisterInfo.h - AVM register information -------------*- C++ -*-===//
 
 #ifndef LLVM_LIB_TARGET_AVM_AVMREGISTERINFO_H
 #define LLVM_LIB_TARGET_AVM_AVMREGISTERINFO_H
@@ -26,12 +26,14 @@ public:
   }
   BitVector getReservedRegs(const MachineFunction &MF) const override;
   float getSpillWeightScaleFactor(const TargetRegisterClass *RC) const override;
-  bool getRegAllocationHints(
-      Register VirtReg, ArrayRef<MCPhysReg> Order,
-      SmallSetVector<MCPhysReg, 16> &Hints, const MachineFunction &MF,
-      const VirtRegMap *VRM = nullptr,
-      const LiveRegMatrix *Matrix = nullptr) const override;
-  bool regClassPriorityTrumpsGlobalness(const MachineFunction &) const override {
+  bool
+  getRegAllocationHints(Register VirtReg, ArrayRef<MCPhysReg> Order,
+                        SmallSetVector<MCPhysReg, 16> &Hints,
+                        const MachineFunction &MF,
+                        const VirtRegMap *VRM = nullptr,
+                        const LiveRegMatrix *Matrix = nullptr) const override;
+  bool
+  regClassPriorityTrumpsGlobalness(const MachineFunction &) const override {
     // Fixed ABI carriers need their only register before general intervals
     // are split into spill products that can no longer be evicted.
     return true;
@@ -50,4 +52,4 @@ public:
 };
 } // namespace llvm
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_AVMREGISTERINFO_H

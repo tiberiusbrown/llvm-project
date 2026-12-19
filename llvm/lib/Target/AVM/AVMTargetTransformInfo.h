@@ -1,4 +1,4 @@
-//===-- AVMTargetTransformInfo.h - AVM TTI implementation ------*- C++ -*-===//
+//===- AVMTargetTransformInfo.h - AVM transform costs -----------*- C++ -*-===//
 
 #ifndef LLVM_LIB_TARGET_AVM_AVMTARGETTRANSFORMINFO_H
 #define LLVM_LIB_TARGET_AVM_AVMTARGETTRANSFORMINFO_H
@@ -43,10 +43,10 @@ class AVMTTIImpl final : public BasicTTIImplBase<AVMTTIImpl> {
   }
 
   // Whether the load reads an object that the object file places in the flash
-  // window. Only a LoadInst whose pointer resolves to an AS0 global proves this.
-  // The pointer type, a const qualifier, and a readonly argument do not decide
-  // placement, so those loads keep their RAM cost. An explicit .flash section is
-  // placed in the window by name, whatever the automatic rules say.
+  // window. Only a LoadInst whose pointer resolves to an AS0 global proves
+  // this. The pointer type, a const qualifier, and a readonly argument do not
+  // decide placement, so those loads keep their RAM cost. An explicit .flash
+  // section is placed in the window by name, whatever the automatic rules say.
   static bool isFlashWindowLoad(const Instruction *I) {
     const auto *Load = dyn_cast_or_null<LoadInst>(I);
     if (!Load)
@@ -90,12 +90,12 @@ class AVMTTIImpl final : public BasicTTIImplBase<AVMTTIImpl> {
     return std::nullopt;
   }
 
-  // A 24-bit program pointer loaded from AS0 is LOAD24_PSEUDO. AVMExpandPseudoInsts
-  // expands it to a 16-bit postincrement load and an 8-bit load, so it is priced
-  // as those two loads rather than as one 32-bit load. The IR does not show the
-  // register that the expansion picks, so this prices the upper-register form. A
-  // flash source makes each load a separate flash-window read, so both loads take
-  // their flash costs.
+  // A 24-bit program pointer loaded from AS0 is LOAD24_PSEUDO.
+  // AVMExpandPseudoInsts expands it to a 16-bit postincrement load and an 8-bit
+  // load, so it is priced as those two loads rather than as one 32-bit load.
+  // The IR does not show the register that the expansion picks, so this prices
+  // the upper-register form. A flash source makes each load a separate
+  // flash-window read, so both loads take their flash costs.
   InstructionCost getPointer24LoadCost(bool Flash,
                                        TTI::TargetCostKind CostKind) const {
     if (CostKind == TTI::TCK_CodeSize)
@@ -188,11 +188,12 @@ public:
     };
     // Guest libm workload budgets, calibrated from bench/cycles_c.txt on
     // 2026-10-26 (RelWithDebInfo, O2 callers, fixed-register FF ISA).
-    // Each matching math_* workload makes 32 calls. Divide its baseline-adjusted
-    // total by 32, then round up to 100 cycles. These conservative estimates
-    // include loop, input and accumulation overhead, not isolated body latency;
-    // arguments and range reduction change the cost. Min/max retain provisional
-    // estimates because there is no corresponding 32-call workload.
+    // Each matching math_* workload makes 32 calls. Divide its
+    // baseline-adjusted total by 32, then round up to 100 cycles. These
+    // conservative estimates include loop, input and accumulation overhead, not
+    // isolated body latency; arguments and range reduction change the cost.
+    // Min/max retain provisional estimates because there is no corresponding
+    // 32-call workload.
     auto RuntimeMathCost = [&](unsigned Cycles) -> InstructionCost {
       if (CostKind == TTI::TCK_CodeSize)
         return encodedBytes(AVM::CALLF);
@@ -240,14 +241,16 @@ public:
     case Intrinsic::pow:
     case Intrinsic::avm_powf:
       return RuntimeMathCost(17900);
-    case Intrinsic::avm_hypotf: return RuntimeMathCost(8900);
+    case Intrinsic::avm_hypotf:
+      return RuntimeMathCost(8900);
     case Intrinsic::avm_fmodf:
       return FloatIntrinsicCost(AVM::AVMCostKind::FMod, AVM::FMOD);
     case Intrinsic::fma:
       return FloatIntrinsicCost(AVM::AVMCostKind::FMA, AVM::FMA);
     case Intrinsic::avm_rempio2:
       return FloatIntrinsicCost(AVM::AVMCostKind::FRemPio2, AVM::FREMPIO2);
-    default: break;
+    default:
+      break;
     }
 
     if (ICA.getID() == Intrinsic::is_fpclass) {
@@ -645,11 +648,12 @@ public:
       return InstructionCost::getInvalid();
     if (AddressSpace == 1 && Opcode == Instruction::Store)
       return InstructionCost::getInvalid();
-    // A pointer loaded from AS0 is priced at the width of its own address space.
-    // A 16-bit data pointer costs as an i16 load. A 24-bit program pointer costs as
-    // the two-load expansion. The flash placement of the load still decides which
-    // measurement applies.
-    if (AddressSpace == 0 && Opcode == Instruction::Load && Src->isPointerTy()) {
+    // A pointer loaded from AS0 is priced at the width of its own address
+    // space. A 16-bit data pointer costs as an i16 load. A 24-bit program
+    // pointer costs as the two-load expansion. The flash placement of the load
+    // still decides which measurement applies.
+    if (AddressSpace == 0 && Opcode == Instruction::Load &&
+        Src->isPointerTy()) {
       if (Src->getPointerAddressSpace() == 1)
         return getPointer24LoadCost(isFlashWindowLoad(I), CostKind);
       Src = Type::getInt16Ty(Src->getContext());
@@ -659,12 +663,14 @@ public:
       const bool IsByte = Src->isIntegerTy(8);
       const bool IsLoad = Opcode == Instruction::Load;
       if (CostKind == TTI::TCK_CodeSize)
-        return encodedBytes(IsLoad ? (IsByte ? AVM::LDM8U_PAGED : AVM::LDM16_PAGED)
-                                   : (IsByte ? AVM::STM8_PAGED : AVM::STM16_PAGED));
+        return encodedBytes(
+            IsLoad ? (IsByte ? AVM::LDM8U_PAGED : AVM::LDM16_PAGED)
+                   : (IsByte ? AVM::STM8_PAGED : AVM::STM16_PAGED));
       using AVM::AVMCostKind;
       return normalizedCycles(AVM::getFixedCycles(
-          IsLoad ? (IsByte ? AVMCostKind::Ldm8UPaged : AVMCostKind::Ldm16Paged)
-                 : (IsByte ? AVMCostKind::Stm8Paged : AVMCostKind::Stm16Paged)));
+          IsLoad
+              ? (IsByte ? AVMCostKind::Ldm8UPaged : AVMCostKind::Ldm16Paged)
+              : (IsByte ? AVMCostKind::Stm8Paged : AVMCostKind::Stm16Paged)));
     }
     if (CostKind == TTI::TCK_CodeSize) {
       if (AddressSpace == 0 &&
@@ -736,9 +742,9 @@ public:
   // initializer, which the object file places in the flash window at any size.
   // Each lookup is therefore one flash-window load, and TableEntries does not
   // change the cost.
-  InstructionCost getConstantTableLookupCost(
-      Type *ElementType, uint64_t /*TableEntries*/,
-      TTI::TargetCostKind CostKind) const override {
+  InstructionCost
+  getConstantTableLookupCost(Type *ElementType, uint64_t /*TableEntries*/,
+                             TTI::TargetCostKind CostKind) const override {
     std::optional<AVM::AVMCostKind> Kind = flashLoadKind(ElementType);
     if (!Kind)
       return InstructionCost::getInvalid();
@@ -750,4 +756,4 @@ public:
 };
 } // namespace llvm
 
-#endif
+#endif // LLVM_LIB_TARGET_AVM_AVMTARGETTRANSFORMINFO_H

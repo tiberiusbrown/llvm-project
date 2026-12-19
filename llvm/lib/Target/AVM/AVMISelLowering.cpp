@@ -1,4 +1,4 @@
-//===-- AVMISelLowering.cpp - AVM DAG lowering --------------------------===//
+//===- AVMISelLowering.cpp - AVM DAG lowering -----------------------------===//
 
 #include "AVMISelLowering.h"
 #include "AVMISelLoweringUtils.h"
@@ -125,8 +125,7 @@ AVMTargetLowering::AVMTargetLowering(const TargetMachine &TM,
     setOperationAction(ISD::SELECT_CC, MVT::i32, Custom);
     setOperationAction(ISD::SELECT_CC, MVT::f32, Custom);
   }
-  for (unsigned Opcode :
-       {ISD::ADD, ISD::SUB, ISD::XOR, ISD::BSWAP})
+  for (unsigned Opcode : {ISD::ADD, ISD::SUB, ISD::XOR, ISD::BSWAP})
     setOperationAction(Opcode, MVT::i32, Legal);
   setOperationAction(ISD::AND, MVT::i32, Custom);
   setOperationAction(ISD::OR, MVT::i32, Custom);
@@ -141,9 +140,8 @@ AVMTargetLowering::AVMTargetLowering(const TargetMachine &TM,
     setOperationAction(Opcode, MVT::i32, LibCall);
   for (unsigned Opcode : {ISD::SHL, ISD::SRL, ISD::SRA})
     setOperationAction(Opcode, MVT::i32, Custom);
-  setTargetDAGCombine(
-      {ISD::LOAD, ISD::MUL, ISD::SUB, ISD::BUILD_PAIR, ISD::EXTRACT_ELEMENT,
-       ISD::TRUNCATE, ISD::UMIN});
+  setTargetDAGCombine({ISD::LOAD, ISD::MUL, ISD::SUB, ISD::BUILD_PAIR,
+                       ISD::EXTRACT_ELEMENT, ISD::TRUNCATE, ISD::UMIN});
   for (unsigned Opcode : {ISD::ROTL, ISD::ROTR}) {
     setOperationAction(Opcode, MVT::i16, Expand);
     setOperationAction(Opcode, MVT::i32, Custom);
@@ -169,14 +167,13 @@ AVMTargetLowering::AVMTargetLowering(const TargetMachine &TM,
     setLibcallImpl(Call, Impl);
   });
 
-  for (unsigned Opcode :
-       {ISD::FADD, ISD::FSUB, ISD::FMUL, ISD::FDIV, ISD::FNEG, ISD::FABS, ISD::FSQRT, ISD::FTRUNC, ISD::FFLOOR,
-        ISD::FCEIL, ISD::FROUND, ISD::FREM, ISD::FMA})
+  for (unsigned Opcode : {ISD::FADD, ISD::FSUB, ISD::FMUL, ISD::FDIV, ISD::FNEG,
+                          ISD::FABS, ISD::FSQRT, ISD::FTRUNC, ISD::FFLOOR,
+                          ISD::FCEIL, ISD::FROUND, ISD::FREM, ISD::FMA})
     setOperationAction(Opcode, MVT::f32, Legal);
   for (unsigned Opcode :
        {ISD::FSIN, ISD::FCOS, ISD::FATAN2, ISD::FTAN, ISD::FEXP, ISD::FLOG,
-        ISD::FLOG2, ISD::FLOG10, ISD::FPOW, ISD::FMINNUM,
-        ISD::FMAXNUM})
+        ISD::FLOG2, ISD::FLOG10, ISD::FPOW, ISD::FMINNUM, ISD::FMAXNUM})
     setOperationAction(Opcode, MVT::f32, LibCall);
   setOperationAction(ISD::INTRINSIC_WO_CHAIN, MVT::Other, Custom);
   setOperationAction(ISD::FCOPYSIGN, MVT::f32, Expand);
@@ -206,8 +203,8 @@ AVMTargetLowering::AVMTargetLowering(const TargetMachine &TM,
   setOperationAction(ISD::STACKSAVE, MVT::Other, Expand);
   setOperationAction(ISD::STACKRESTORE, MVT::Other, Expand);
   setOperationAction(ISD::CTPOP, MVT::i16, Expand);
-  for (unsigned Opcode : {ISD::CTLZ, ISD::CTLZ_ZERO_POISON, ISD::CTTZ,
-                          ISD::CTTZ_ZERO_POISON})
+  for (unsigned Opcode :
+       {ISD::CTLZ, ISD::CTLZ_ZERO_POISON, ISD::CTTZ, ISD::CTTZ_ZERO_POISON})
     setOperationAction(Opcode, MVT::i16, Custom);
   // i32 is also a legal register type without native bit-count instructions.
   // The generic CTLZ expansion introduces CTPOP, so expand that as well.
@@ -407,8 +404,7 @@ bool AVMTargetLowering::getPostIndexedAddressParts(SDNode *N, SDNode *Op,
   // A conditional result retaining the original RAM address prevents the
   // postincrement from consuming it. A separate increment can follow that
   // select, whereas a tied indexed load needs copies before and after it.
-  if (AddressSpace == 0 &&
-      llvm::any_of(Pointer->uses(), [&](const SDUse &Use) {
+  if (AddressSpace == 0 && llvm::any_of(Pointer->uses(), [&](const SDUse &Use) {
         return Use.get() == Pointer &&
                Use.getUser()->getOpcode() == AVMISD::CMOV;
       }))
