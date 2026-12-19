@@ -38,6 +38,8 @@ add_llvm_target(AVMCodeGen
   AVMInstrInfo.cpp
   AVMInlineAsmStack.cpp
   AVMLatePeephole.cpp
+  AVMLateSelect.cpp
+  AVMLateValues.cpp
   AVMLoopStrengthReduce.cpp
   AVMMachineFunctionInfo.cpp
   AVMMCInstLower.cpp

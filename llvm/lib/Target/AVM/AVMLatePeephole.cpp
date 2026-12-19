@@ -1,23 +1,18 @@
 //===-- AVMLatePeephole.cpp - Physical-register AVM cleanups ------------===//
 
+#include "AVMLatePeephole.h"
 #include "AVM.h"
-#include "AVMCostModel.h"
 #include "AVMInstrInfo.h"
-#include "AVMRegisterFacts.h"
 #include "AVMRegisterRange.h"
 #include "AVMSubtarget.h"
-#include "llvm/ADT/DenseMap.h"
-#include "llvm/ADT/DenseSet.h"
-#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/CodeGen/LivePhysRegs.h"
 #include "llvm/CodeGen/LiveRegUnits.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/InitializePasses.h"
-#include "llvm/MC/MCDwarf.h"
-#include <array>
 #include <iterator>
 #include <optional>
 
@@ -76,16 +71,6 @@ static void recomputeCanonicalLiveIns(MachineFunction &MF,
   } while (Changed);
 }
 
-static bool isWordStackStore(const MachineInstr &MI) {
-  return MI.getOpcode() == AVM::STSP16_COMPACT ||
-         MI.getOpcode() == AVM::STSP16;
-}
-
-static bool isWordStackLoad(const MachineInstr &MI) {
-  return MI.getOpcode() == AVM::LDSP16_COMPACT ||
-         MI.getOpcode() == AVM::LDSP16;
-}
-
 static bool sameStackOffset(const MachineInstr &Store,
                             const MachineInstr &Other, bool IsLoad) {
   unsigned OtherOffset = IsLoad ? 1 : 0;
@@ -100,12 +85,12 @@ static bool removeRedundantStackReloads(MachineBasicBlock &MBB,
   bool Changed = false;
   for (auto It = MBB.begin(); It != MBB.end();) {
     auto Store = It++;
-    if (!isWordStackStore(*Store) || Store->hasOrderedMemoryRef())
+    if (!AVM::isWordStackStore(*Store) || Store->hasOrderedMemoryRef())
       continue;
     auto Load = It;
     while (Load != MBB.end() && Load->isDebugInstr())
       ++Load;
-    if (Load == MBB.end() || !isWordStackLoad(*Load) ||
+    if (Load == MBB.end() || !AVM::isWordStackLoad(*Load) ||
         Load->hasOrderedMemoryRef() || !sameStackOffset(*Store, *Load, true) ||
         Store->getOperand(1).getReg() != Load->getOperand(0).getReg())
       continue;
@@ -116,7 +101,7 @@ static bool removeRedundantStackReloads(MachineBasicBlock &MBB,
     for (auto Scan = std::next(Load); Scan != MBB.end(); ++Scan) {
       if (Scan->isDebugInstr())
         continue;
-      if (isWordStackStore(*Scan) && !Scan->hasOrderedMemoryRef() &&
+      if (AVM::isWordStackStore(*Scan) && !Scan->hasOrderedMemoryRef() &&
           sameStackOffset(*Store, *Scan, false)) {
         Overwritten = true;
         break;
@@ -507,442 +492,6 @@ static bool isWordCompare(const MachineInstr &MI) {
   return MI.getOpcode() == AVM::CMP || MI.getOpcode() == AVM::CMP_RR;
 }
 
-// Facts are local to a basic block. Identities describe values rather than
-// mutable registers, and known bits describe the complete 16-bit word.
-struct WordValue {
-  unsigned Identity = 0;
-  uint16_t Zero = 0, One = 0;
-
-  bool isConstant() const { return uint16_t(Zero | One) == UINT16_MAX; }
-  bool equals(const WordValue &Other) const {
-    return (Identity && Identity == Other.Identity) ||
-           (isConstant() && Other.isConstant() && One == Other.One);
-  }
-  static WordValue constant(uint16_t V) { return {0, uint16_t(~V), V}; }
-};
-
-static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
-                                        const AVMInstrInfo &TII,
-                                        const AVMRegisterRange &Ranges) {
-  const AVMRegisterInfo &TRI = TII.getRegisterInfo();
-  unsigned NextIdentity = 0;
-  auto Fresh = [&]() { return WordValue{++NextIdentity}; };
-  std::array<WordValue, AVM::NumWordRegs> Values;
-  for (WordValue &V : Values)
-    V = Fresh();
-  // Prefer the original holder over copies, without oscillating between
-  // equivalent registers. A clobber resets both the value and its copy order.
-  std::array<unsigned, AVM::NumWordRegs> CopyOrder = {};
-  unsigned NextCopy = 0;
-  struct OperandRewrite {
-    unsigned Operand;
-    Register Original;
-    unsigned Copy;
-  };
-  struct InstructionRewrites {
-    unsigned Bytes, Cycles;
-    SmallVector<OperandRewrite, 2> Operands;
-  };
-  DenseMap<MachineInstr *, InstructionRewrites> Rewrites;
-  DenseMap<MachineInstr *, unsigned> CopyNumbers;
-  DenseSet<unsigned> RemovedCopies;
-  DenseMap<int64_t, WordValue> Stack;
-  unsigned ChangedRegisters = 0;
-  auto ChangedReg = [&](Register R) {
-    for (unsigned I = 0; I != AVM::NumWordRegs; ++I)
-      if (TRI.regsOverlap(R, AVM::WordRegs[I]))
-        ChangedRegisters |= 1u << I;
-  };
-  bool Changed = false;
-  auto RangeState = Ranges.getEntry(MBB);
-  for (auto It = MBB.begin(); It != MBB.end();) {
-    MachineInstr &MI = *It++;
-    bool ByteInput = MI.getOpcode() == AVM::ZEXT8 &&
-                     !MI.getOperand(1).isUndef() &&
-                     Ranges.get(RangeState, MI.getOperand(1).getReg()).Hi <= 255;
-    Ranges.step(RangeState, MI);
-    // STACKCALL is a zero-size annotation consumed by the assembly printer.
-    // The following call, rather than its annotation, carries the clobbers.
-    if (MI.isDebugInstr() || MI.getOpcode() == AVM::STACKCALL)
-      continue;
-    // IMPLICIT_DEF and other metadata can end a physical value's lifetime.
-    // They emit no code, but must still invalidate facts about their defs.
-    if (MI.isMetaInstruction()) {
-      for (unsigned I = 0; I != AVM::NumWordRegs; ++I)
-        if (MI.modifiesRegister(AVM::WordRegs[I], &TRI)) {
-          Values[I] = Fresh();
-          CopyOrder[I] = 0;
-        }
-      if (MI.modifiesRegister(AVM::SP, &TRI) || MI.mayStore() ||
-          MI.hasUnmodeledSideEffects())
-        Stack.clear();
-      continue;
-    }
-    if (MI.isBundled()) {
-      Stack.clear();
-      for (WordValue &V : Values)
-        V = Fresh();
-      CopyOrder.fill(0);
-      continue;
-    }
-    // Wide stack-store expansion can leave a whole-pair liveness use on
-    // each word store. The encoding reads only its explicit source word.
-    // Drop these extra aliases so forwarding that word can kill its copy;
-    // the other word store still carries its own explicit source use.
-    if (isWordStackStore(MI)) {
-      Register Source = MI.getOperand(1).getReg();
-      for (unsigned Op = MI.getNumOperands(); Op-- > MI.getNumExplicitOperands();) {
-        const MachineOperand &MO = MI.getOperand(Op);
-        if (MO.isReg() && MO.isUse() && MO.isImplicit() &&
-            AVM::GPR32RegClass.contains(MO.getReg()) &&
-            TRI.regsOverlap(MO.getReg(), Source)) {
-          ChangedReg(MO.getReg());
-          MI.removeOperand(Op);
-          Changed = true;
-        }
-      }
-    }
-    // Respect encoding constraints: compact instructions exclude lower registers
-    // from compact instructions, and tied/implicit operands cannot move.
-    // Even an encodable substitution must not increase interpreter latency.
-    bool WordCopy = MI.getOpcode() == AVM::MOV || MI.getOpcode() == AVM::MOV_RR;
-    // Service pseudos still have fixed interpreter ABI operands even when
-    // their descriptor uses general register classes. Leave those untouched.
-    if (!MI.isPseudo() && !MI.isCall() && !MI.isInlineAsm() &&
-        !MI.hasUnmodeledSideEffects()) {
-      for (unsigned Op = 0; Op != MI.getNumExplicitOperands(); ++Op) {
-        MachineOperand &MO = MI.getOperand(Op);
-        if (!MO.isReg() || !MO.isUse() || MO.isImplicit() || MO.isUndef() ||
-            MO.getSubReg() || MO.isTied())
-          continue;
-        unsigned From = AVM::getWordIndex(MO.getReg());
-        if (From == AVM::InvalidWordIndex || !CopyOrder[From])
-          continue;
-        const TargetRegisterClass *RC = TII.getRegClass(MI.getDesc(), Op);
-        if (!RC)
-          continue;
-        unsigned Best = From;
-        for (unsigned I = 0; I != AVM::NumWordRegs; ++I)
-          if (CopyOrder[I] < CopyOrder[Best] && Values[From].equals(Values[I]) &&
-              RC->contains(AVM::WordRegs[I]) &&
-              llvm::none_of(MI.operands(), [&](const MachineOperand &Def) {
-                return Def.isReg() && Def.isDef() && Def.isEarlyClobber() &&
-                       TRI.regsOverlap(Def.getReg(), AVM::WordRegs[I]);
-              }))
-            Best = I;
-        if (Best == From)
-          continue;
-        unsigned Bytes = TII.getInstSizeInBytes(MI);
-        unsigned Cycles = TII.getInstrLatency(nullptr, MI);
-        unsigned OldOpcode = MI.getOpcode();
-        MO.setReg(AVM::WordRegs[Best]);
-        // The F1/F2/F5 pair encodings require at least one lower register.
-        // If forwarding makes both operands upper, use the compact opcode.
-        // Do the same for full bitwise operations when they become compact.
-        bool Upper = llvm::all_of(
-            MI.explicit_operands(), [](const MachineOperand &O) {
-              return !O.isReg() || AVM::UpperGPR16RegClass.contains(O.getReg());
-            });
-        if (Upper) {
-          unsigned Compact = 0;
-          switch (OldOpcode) {
-          case AVM::MOV_RR: Compact = AVM::MOV; break;
-          case AVM::ADD_RR: Compact = AVM::ADD; break;
-          case AVM::SUB_RR: Compact = AVM::SUB; break;
-          case AVM::CMP_RR: Compact = AVM::CMP; break;
-          case AVM::AND_RR: Compact = AVM::AND; break;
-          case AVM::OR_RR: Compact = AVM::OR; break;
-          case AVM::XOR_RR: Compact = AVM::XOR; break;
-          default: break;
-          }
-          if (Compact)
-            MI.setDesc(TII.get(Compact));
-        }
-        if (TII.getInstSizeInBytes(MI) > Bytes ||
-            TII.getInstrLatency(nullptr, MI) > Cycles) {
-          MO.setReg(AVM::WordRegs[From]);
-          MI.setDesc(TII.get(OldOpcode));
-          continue;
-        }
-        auto [Entry, Inserted] = Rewrites.try_emplace(&MI);
-        if (Inserted) {
-          Entry->second.Bytes = Bytes;
-          Entry->second.Cycles = Cycles;
-        }
-        Entry->second.Operands.push_back(
-            {Op, AVM::WordRegs[From], CopyOrder[From]});
-        ChangedReg(AVM::WordRegs[From]);
-        ChangedReg(AVM::WordRegs[Best]);
-        Changed = true;
-      }
-    }
-    SmallVector<std::pair<unsigned, WordValue>, 2> Results;
-    bool Remove = false;
-    bool HandledStack = false;
-    unsigned Dest = MI.getNumOperands() && MI.getOperand(0).isReg()
-                        ? AVM::getWordIndex(MI.getOperand(0).getReg())
-                        : AVM::InvalidWordIndex;
-    bool HasWordDest = Dest != AVM::InvalidWordIndex;
-    unsigned Opcode = MI.getOpcode();
-    if ((Opcode == AVM::MOV || Opcode == AVM::MOV_RR) && HasWordDest) {
-      unsigned Src = AVM::getWordIndex(MI.getOperand(1).getReg());
-      if (Src != AVM::InvalidWordIndex) {
-        Remove = Values[Dest].equals(Values[Src]);
-        Results.emplace_back(Dest, MI.getOperand(1).isUndef() ? Fresh()
-                                                              : Values[Src]);
-        if (MI.getOperand(1).isUndef())
-          Remove = false;
-      }
-    } else if (Opcode == AVM::MOV32 || Opcode == AVM::MOV32_F2) {
-      Register D = MI.getOperand(0).getReg(), S = MI.getOperand(1).getReg();
-      unsigned DL = AVM::getWordIndex(TRI.getSubReg(D, AVM::sub_lo16));
-      unsigned DH = AVM::getWordIndex(TRI.getSubReg(D, AVM::sub_hi16));
-      unsigned SL = AVM::getWordIndex(TRI.getSubReg(S, AVM::sub_lo16));
-      unsigned SH = AVM::getWordIndex(TRI.getSubReg(S, AVM::sub_hi16));
-      if (DL != AVM::InvalidWordIndex && DH != AVM::InvalidWordIndex &&
-          SL != AVM::InvalidWordIndex && SH != AVM::InvalidWordIndex &&
-          !MI.getOperand(1).isUndef()) {
-        Remove = Values[DL].equals(Values[SL]) && Values[DH].equals(Values[SH]);
-        Results.emplace_back(DL, Values[SL]);
-        Results.emplace_back(DH, Values[SH]);
-      }
-    } else if (HasWordDest &&
-               (Opcode == AVM::LDI8 || Opcode == AVM::COLDLDI8 ||
-                Opcode == AVM::LDI16 || Opcode == AVM::COLDLDI16) &&
-               MI.getOperand(1).isImm()) {
-      uint16_t V = MI.getOperand(1).getImm();
-      if (Opcode == AVM::LDI8 || Opcode == AVM::COLDLDI8)
-        V &= 255;
-      Results.emplace_back(Dest, WordValue::constant(V));
-      Remove = Values[Dest].equals(Results.back().second);
-    } else if (HasWordDest && Opcode == AVM::ZEXT8) {
-      unsigned Src = AVM::getWordIndex(MI.getOperand(1).getReg());
-      if (Src != AVM::InvalidWordIndex) {
-        WordValue V = MI.getOperand(1).isUndef() ? Fresh() : Values[Src];
-        if (ByteInput)
-          V.Zero |= 0xff00;
-        if ((V.Zero & 0xff00) == 0xff00) {
-          Remove = Values[Dest].equals(V);
-          Results.emplace_back(Dest, V);
-        } else {
-          V.Identity = ++NextIdentity;
-          V.Zero |= 0xff00;
-          V.One &= 0xff;
-          Results.emplace_back(Dest, V);
-        }
-      }
-    } else if (HasWordDest &&
-               (Opcode == AVM::XOR || Opcode == AVM::XOR_RR ||
-                Opcode == AVM::SUB || Opcode == AVM::SUB_RR ||
-                Opcode == AVM::AND || Opcode == AVM::AND_RR ||
-                Opcode == AVM::OR || Opcode == AVM::OR_RR)) {
-      unsigned L = AVM::getWordIndex(MI.getOperand(1).getReg());
-      unsigned R = AVM::getWordIndex(MI.getOperand(2).getReg());
-      if (L != AVM::InvalidWordIndex && R != AVM::InvalidWordIndex) {
-        WordValue A = MI.getOperand(1).isUndef() ? Fresh() : Values[L];
-        WordValue B = MI.getOperand(2).isUndef() ? Fresh() : Values[R];
-        WordValue V = Fresh();
-        if (Opcode == AVM::XOR || Opcode == AVM::XOR_RR) {
-          V.Zero = (A.Zero & B.Zero) | (A.One & B.One);
-          V.One = (A.Zero & B.One) | (A.One & B.Zero);
-          if (L == R || A.equals(B))
-            V = WordValue::constant(0);
-        } else if (Opcode == AVM::AND || Opcode == AVM::AND_RR) {
-          V.Zero = A.Zero | B.Zero;
-          V.One = A.One & B.One;
-          if (A.equals(B))
-            V = A;
-        } else if (Opcode == AVM::OR || Opcode == AVM::OR_RR) {
-          V.Zero = A.Zero & B.Zero;
-          V.One = A.One | B.One;
-          if (A.equals(B))
-            V = A;
-        } else if (L == R || A.equals(B)) {
-          V = WordValue::constant(0);
-        }
-        Remove = Values[Dest].equals(V);
-        Results.emplace_back(Dest, V);
-      }
-    } else if (HasWordDest && AVM::producesZeroExtendedByte(Opcode)) {
-      WordValue V = Fresh();
-      V.Zero = 0xff00;
-      Results.emplace_back(Dest, V);
-    } else if (Opcode == AVM::LDP24 || Opcode == AVM::LDP24_POST) {
-      unsigned Hi = AVM::getWordIndex(
-          TRI.getSubReg(MI.getOperand(0).getReg(), AVM::sub_hi16));
-      if (Hi != AVM::InvalidWordIndex) {
-        WordValue V = Fresh();
-        V.Zero = 0xff00;
-        Results.emplace_back(Hi, V);
-      }
-    }
-
-    if ((isWordStackLoad(MI) || isWordStackStore(MI)) &&
-        !MI.hasOrderedMemoryRef()) {
-      bool Load = isWordStackLoad(MI);
-      unsigned OffsetOperand = Load ? 1 : 0;
-      unsigned Reg = Load ? Dest : AVM::getWordIndex(MI.getOperand(1).getReg());
-      const MachineOperand &Offset = MI.getOperand(OffsetOperand);
-      if (Reg != AVM::InvalidWordIndex && Offset.isImm() && Offset.getImm() >= 0 &&
-          Offset.getImm() < UINT16_MAX) {
-        int64_t At = Offset.getImm();
-        HandledStack = true;
-        auto Found = Stack.find(At);
-        if (Load) {
-          WordValue V = Found == Stack.end() ? Fresh() : Found->second;
-          Stack[At] = V;
-          Remove = Values[Reg].equals(V);
-          if (!Remove) {
-            // A full-register MOV costs 37 cycles, versus at least 38 for a
-            // word stack load, and never uses more bytes. Prefer upper donors.
-            for (unsigned I : {4u, 5u, 6u, 7u, 0u, 1u, 2u, 3u}) {
-              if (!Values[I].equals(V))
-                continue;
-              unsigned Move = Reg >= 4 && I >= 4 ? AVM::MOV : AVM::MOV_RR;
-              BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(Move))
-                  .add(MI.getOperand(0))
-                  .addReg(AVM::WordRegs[I]);
-              ChangedReg(AVM::WordRegs[I]);
-              // This new value is not derived from an older copy to Reg.
-              CopyOrder[Reg] = 0;
-              Remove = true;
-              break;
-            }
-          }
-          Results.emplace_back(Reg, V);
-        } else {
-          WordValue V = MI.getOperand(1).isUndef() ? Fresh() : Values[Reg];
-          Remove = Found != Stack.end() && Found->second.equals(V);
-          // Forget every word that overlaps this store. Erasing invalidates
-          // iterators, so erase by key rather than while iterating.
-          for (int64_t Overlap = At - 1; Overlap <= At + 1; ++Overlap)
-            Stack.erase(Overlap);
-          Stack[At] = V;
-        }
-      }
-    }
-    // A pure operation may be removed only if it has no additional defs or
-    // unmodeled effects. Ordered memory operations were excluded above.
-    if (Remove && !HandledStack) {
-      if (MI.mayLoadOrStore() || MI.hasUnmodeledSideEffects())
-        Remove = false;
-      for (const MachineOperand &MO : MI.operands())
-        if (MO.isRegMask() ||
-            (MO.isReg() && MO.isDef() && MO.getReg() &&
-             !TRI.regsOverlap(MO.getReg(), MI.getOperand(0).getReg())))
-          Remove = false;
-    }
-    if (!HandledStack &&
-        (MI.mayStore() || MI.isCall() || MI.hasUnmodeledSideEffects() ||
-         MI.hasOrderedMemoryRef()))
-      Stack.clear();
-    if (MI.modifiesRegister(AVM::SP, &TRI))
-      Stack.clear();
-    if (!Remove) {
-      bool UnknownClobbers =
-          MI.hasUnmodeledSideEffects() &&
-          llvm::none_of(MI.operands(), [](const MachineOperand &MO) {
-            return MO.isRegMask();
-          });
-      for (unsigned I = 0; I != AVM::NumWordRegs; ++I)
-        if (UnknownClobbers || MI.modifiesRegister(AVM::WordRegs[I], &TRI)) {
-          Values[I] = Fresh();
-          CopyOrder[I] = 0;
-        }
-    }
-    for (const auto &[I, V] : Results) {
-      Values[I] = V;
-      if (!Remove) {
-        CopyOrder[I] = WordCopy ? ++NextCopy : 0;
-        if (WordCopy)
-          CopyNumbers[&MI] = CopyOrder[I];
-      }
-    }
-    if (Remove) {
-      for (const MachineOperand &MO : MI.operands())
-        if (MO.isReg() && MO.getReg())
-          ChangedReg(MO.getReg());
-      Rewrites.erase(&MI);
-      MI.eraseFromParent();
-      Changed = true;
-    }
-  }
-  // Delete only plain word copies. LivePhysRegs accounts for pair aliases,
-  // implicit uses, regmasks and successor live-ins. Without tracked liveness,
-  // require an actual overwrite in this block rather than assuming dead exits.
-  LivePhysRegs Live(TRI);
-  Live.addLiveOuts(MBB);
-  unsigned Overwritten = 0;
-  bool TracksLiveness = MBB.getParent()->getProperties().hasProperty(
-      MachineFunctionProperties::Property::TracksLiveness);
-  for (auto It = MBB.end(); It != MBB.begin();) {
-    MachineInstr &MI = *--It;
-    if (MI.isDebugInstr())
-      continue;
-    bool Barrier = MI.isBundled() || MI.hasUnmodeledSideEffects();
-    unsigned D = MI.getNumOperands() && MI.getOperand(0).isReg()
-                     ? AVM::getWordIndex(MI.getOperand(0).getReg())
-                     : AVM::InvalidWordIndex;
-    if (!Barrier && D != AVM::InvalidWordIndex && MI.getNumOperands() == 2 &&
-        (MI.getOpcode() == AVM::MOV || MI.getOpcode() == AVM::MOV_RR) &&
-        !Live.contains(AVM::WordRegs[D]) &&
-        (TracksLiveness || (Overwritten & (1u << D)))) {
-      ChangedReg(AVM::WordRegs[D]);
-      ChangedReg(MI.getOperand(1).getReg());
-      auto Copy = CopyNumbers.find(&MI);
-      if (Copy != CopyNumbers.end())
-        RemovedCopies.insert(Copy->second);
-      Rewrites.erase(&MI);
-      auto Erase = MI.getIterator();
-      // Leave It pointing after the erased instruction for the next --It.
-      It = std::next(Erase);
-      MI.eraseFromParent();
-      Changed = true;
-      continue;
-    }
-    Live.stepBackward(MI);
-    if (Barrier) {
-      Overwritten = 0;
-      for (MCPhysReg R : AVM::WordRegs)
-        Live.addReg(R);
-    } else {
-      for (unsigned I = 0; I != AVM::NumWordRegs; ++I)
-        if (MI.modifiesRegister(AVM::WordRegs[I], &TRI))
-          Overwritten |= 1u << I;
-    }
-  }
-  // Equivalent operands alone save nothing if their copy must remain (for
-  // example, for a later tied or implicit pair use). Retain such rewrites only
-  // when the instruction becomes smaller/faster or the originating copy dies.
-  for (auto &[MI, Edits] : Rewrites) {
-    if (TII.getInstSizeInBytes(*MI) < Edits.Bytes ||
-        TII.getInstrLatency(nullptr, *MI) < Edits.Cycles)
-      continue;
-    for (const OperandRewrite &Edit : llvm::reverse(Edits.Operands))
-      if (!RemovedCopies.contains(Edit.Copy))
-        MI->getOperand(Edit.Operand).setReg(Edit.Original);
-  }
-  // Reusing a physical value can extend a lifetime past an old kill or dead
-  // marker. Allocation is finished; clear only flags for affected registers.
-  if (ChangedRegisters)
-    for (MachineInstr &MI : MBB)
-      for (MachineOperand &MO : MI.operands()) {
-        if (!MO.isReg() || !MO.getReg())
-          continue;
-        for (unsigned I = 0; I != AVM::NumWordRegs; ++I) {
-          if (!(ChangedRegisters & (1u << I)) ||
-              !TRI.regsOverlap(MO.getReg(), AVM::WordRegs[I]))
-            continue;
-          if (MO.isUse())
-            MO.setIsKill(false);
-          else if (MO.isDef())
-            MO.setIsDead(false);
-          break;
-        }
-      }
-  return Changed;
-}
-
 // A proven redundant normalization can leave a copy used only by a compare.
 // Forward that use after allocation, accounting for a slower compare when its
 // donor is a lower register. No register assignment or spill decision changes.
@@ -1010,27 +559,16 @@ static bool forwardCompareCopies(MachineBasicBlock &MBB,
   return Changed;
 }
 
-// Adjacent entries are complementary conditions. Keep these tables separate
-// from the instruction encoding: opcode numbering is not a condition code.
-static constexpr unsigned CSetOpcodes[] = {
-    AVM::CSET_EQ, AVM::CSET_NE, AVM::CSET_ULT,
-    AVM::CSET_UGE, AVM::CSET_SLT, AVM::CSET_SGE};
-static constexpr unsigned CMovOpcodes[] = {
-    AVM::CMOV_EQ, AVM::CMOV_NE, AVM::CMOV_ULT,
-    AVM::CMOV_UGE, AVM::CMOV_SLT, AVM::CMOV_SGE};
-static constexpr unsigned BranchOpcodes[] = {
-    AVM::RELAX_BR_EQ, AVM::RELAX_BR_NE, AVM::RELAX_BR_ULT,
-    AVM::RELAX_BR_UGE, AVM::RELAX_BR_SLT, AVM::RELAX_BR_SGE};
-
 static std::optional<unsigned> csetCondition(unsigned Opcode) {
-  for (unsigned I = 0; I != 6; ++I)
-    if (Opcode == CSetOpcodes[I])
+  for (unsigned I = 0; I != std::size(AVM::CSetOpcodes); ++I)
+    if (Opcode == AVM::CSetOpcodes[I])
       return I;
   return std::nullopt;
 }
 
 static unsigned booleanFlagsConsumer(unsigned Opcode, unsigned Condition) {
-  for (const unsigned *Opcodes : {CMovOpcodes, BranchOpcodes, CSetOpcodes}) {
+  for (const unsigned *Opcodes :
+       {AVM::CMovOpcodes, AVM::BranchOpcodes, AVM::CSetOpcodes}) {
     if (Opcode == Opcodes[0])
       return Opcodes[Condition ^ 1]; // Boolean == 0.
     if (Opcode == Opcodes[1])
@@ -1250,257 +788,19 @@ static bool selectByBitOne(MachineBasicBlock &MBB, const AVMInstrInfo &TII) {
   return Changed;
 }
 
-// Recover a conditional expensive calculation without changing allocation.
-// Both outcomes must pay less than the original CMOV sequence. In particular,
-// duplicate a bounded return tail rather than adding a merge jump to either
-// outcome. The cheap CMOV and its register assignment otherwise stay intact.
-static bool branchAroundExpensiveSelect(MachineBasicBlock &MBB,
-                                        const AVMInstrInfo &TII) {
-  MachineFunction &MF = *MBB.getParent();
-  if (MF.getFunction().hasOptSize() ||
-      MF.getFunction().hasFnAttribute(Attribute::StrictFP))
-    return false;
-  const AVMRegisterInfo &TRI = TII.getRegisterInfo();
-  using AVM::AVMCostKind;
-  unsigned BranchTaken = AVM::getBranchCycles(AVMCostKind::BrEq16, true);
-  unsigned BranchNotTaken = AVM::getBranchCycles(AVMCostKind::BrEq16, false);
-  unsigned CopyCycles = AVM::getFixedCycles(AVMCostKind::Mov32Full);
-  unsigned CMovTaken = 2 * AVM::getBranchCycles(AVMCostKind::CmovEq, true);
-  unsigned CMovNotTaken = 2 * AVM::getBranchCycles(AVMCostKind::CmovEq, false);
-
-  // Appending a return tail cannot lengthen any existing branch. Bound the
-  // new branch to the long encoding, whose costs are used above.
-  unsigned FunctionBytes = 0;
-  for (const MachineBasicBlock &BB : MF)
-    for (const MachineInstr &MI : BB)
-      FunctionBytes += TII.getInstSizeInBytes(MI);
-  if (FunctionBytes + 32 >= INT16_MAX || BranchNotTaken >= CMovNotTaken)
-    return false;
-
-  for (auto Op = MBB.begin(); Op != MBB.end(); ++Op) {
-    AVM::AVMCycleRange Cycles;
-    switch (Op->getOpcode()) {
-    case AVM::FADD:
-      Cycles = AVM::getCycleRange(AVMCostKind::FAdd);
-      break;
-    case AVM::FSUB:
-      Cycles = AVM::getCycleRange(AVMCostKind::FSub);
-      break;
-    case AVM::FMUL:
-      Cycles = AVM::getCycleRange(AVMCostKind::FMul);
-      break;
-    case AVM::FDIV:
-      Cycles = AVM::getCycleRange(AVMCostKind::FDiv);
-      break;
-    default:
-      continue; // Other operations need a validated minimum-cycle estimate.
-    }
-    // Use the instruction timing model, not an IR opcode or source-function
-    // name. Currently FDIV is the only native pair operation above this bound.
-    if (Op->isMetaInstruction() || Op->isDebugInstr() ||
-        Op->getNumExplicitDefs() != 1 || Op->mayLoadOrStore() ||
-        Op->isCall() || Op->isTerminator() || Op->isInlineAsm() ||
-        Op->hasUnmodeledSideEffects() || Op->modifiesRegister(AVM::CC, &TRI) ||
-        Cycles.Typical <= 2 * BranchTaken + CopyCycles)
+// A duplicated epilogue can extend physical register lifetimes across the
+// split. Rebuild live-ins once, after the final CFG change.
+static bool optimizeReturnSelect(MachineFunction &MF, const AVMInstrInfo &TII) {
+  for (MachineBasicBlock &MBB : MF) {
+    if (!AVM::branchAroundExpensiveSelect(MBB, TII))
       continue;
-    Register NativeDest = Op->getOperand(0).getReg();
-    Register Dest = NativeDest;
-    if (!AVM::GPR32RegClass.contains(Dest))
-      continue;
-    if (BranchTaken + CopyCycles >= Cycles.Minimum + CMovTaken)
-      continue;
-
-    auto Test = std::next(Op);
-    // Fixed q2 results may be copied to the selected value's allocated pair
-    // before a condition reload reuses q2. Keep that copy on the divide path.
-    if (Test != MBB.end() && Test->getOpcode() == AVM::MOV32_F2 &&
-        Test->getOperand(1).getReg() == NativeDest &&
-        AVM::GPR32RegClass.contains(Test->getOperand(0).getReg())) {
-      Dest = Test->getOperand(0).getReg();
-      ++Test;
-    }
-    MachineInstr *ConditionLoad = nullptr;
-    if (Test != MBB.end() && isWordStackLoad(*Test)) {
-      ConditionLoad = &*Test;
-      ++Test;
-    }
-    if (Test == MBB.end() ||
-        (Test->getOpcode() != AVM::TST8 && Test->getOpcode() != AVM::TST16) ||
-        Test->readsRegister(Dest, &TRI))
-      continue;
-    auto Low = std::next(Test);
-    auto High = Low == MBB.end() ? MBB.end() : std::next(Low);
-    if (High == MBB.end())
-      continue;
-    unsigned Condition = 0;
-    while (Condition < 6 && Low->getOpcode() != CMovOpcodes[Condition])
-      ++Condition;
-    if (Condition == 6 || High->getOpcode() != Low->getOpcode() ||
-        Low->getOperand(0).getReg() != TRI.getSubReg(Dest, AVM::sub_lo16) ||
-        High->getOperand(0).getReg() != TRI.getSubReg(Dest, AVM::sub_hi16) ||
-        Low->getOperand(1).getReg() != Low->getOperand(0).getReg() ||
-        High->getOperand(1).getReg() != High->getOperand(0).getReg())
-      continue;
-    Register Source = TRI.getMatchingSuperReg(Low->getOperand(2).getReg(),
-                                               AVM::sub_lo16,
-                                               &AVM::GPR32RegClass);
-    if (!Source || High->getOperand(2).getReg() !=
-                       TRI.getSubReg(Source, AVM::sub_hi16) ||
-        TRI.regsOverlap(Source, Dest))
-      continue;
-
-    MachineInstr *OperandCopy = nullptr;
-    bool BypassKeepsInput = false;
-    Register ConditionReg;
-    if (ConditionLoad) {
-      Register Loaded = ConditionLoad->getOperand(0).getReg();
-      if (TRI.regsOverlap(Source, Loaded) ||
-          Test->getOperand(0).getReg() != Loaded ||
-          ConditionLoad->hasOrderedMemoryRef())
-        continue;
-      if (Op->readsRegister(Loaded, &TRI) ||
-          Op->modifiesRegister(Loaded, &TRI)) {
-        // A stacked condition may reuse the divisor register after FDIV.
-        // Reuse the result's low word before its existing operand copy instead.
-        // This needs no scratch register or spill, and the cost check includes
-        // the more expensive full-register load encoding when necessary.
-        if (Op == MBB.begin() || FunctionBytes + 32 >= 128)
-          continue;
-        auto Copy = std::prev(Op);
-        if (Copy->getOpcode() != AVM::MOV32_F2)
-          continue;
-        bool Setup = Copy->getOperand(0).getReg() == NativeDest &&
-                     Copy->getOperand(1).getReg() == Source;
-        // Fixed FF allocation preserves a live q2 input by copying it OUT
-        // before the operation. Its saved pair can hold the condition until
-        // the test, then the existing copy restores that pair before branching.
-        // Keep the copy on both paths: later selects may still read it. The
-        // bypass retains the original input in q2 without clobbering operands.
-        BypassKeepsInput = Copy->getOperand(0).getReg() == Source &&
-                           Copy->getOperand(1).getReg() == NativeDest;
-        if (!Setup && !BypassKeepsInput)
-          continue;
-        unsigned LoadPenalty = AVM::getFixedCycles(AVMCostKind::LdSp16Cold) -
-                               TII.getInstrLatency(nullptr, *ConditionLoad);
-        if (AVM::getBranchCycles(AVMCostKind::BrEq8, false) + LoadPenalty >=
-            CMovNotTaken)
-          continue;
-        OperandCopy = &*Copy;
-        ConditionReg = TRI.getSubReg(BypassKeepsInput ? Source : NativeDest,
-                                      AVM::sub_lo16);
-      }
-    }
-
-    SmallVector<const MachineInstr *, 8> Tail;
-    MachineBasicBlock *BB = &MBB;
-    auto It = std::next(High);
-    unsigned Bytes = 0;
-    unsigned Instructions = 0;
-    bool HasReturn = false;
-    for (unsigned Blocks = 0; Blocks != 2 && !HasReturn; ++Blocks) {
-      for (; It != BB->end(); ++It) {
-        if (It->isDebugInstr())
-          continue;
-        if (It->isCFIInstruction()) {
-          auto Kind = MF.getFrameInstructions()[It->getOperand(0).getCFIIndex()]
-                          .getOperation();
-          if (Kind == MCCFIInstruction::OpRememberState ||
-              Kind == MCCFIInstruction::OpRestoreState)
-            break;
-          Tail.push_back(&*It);
-          continue;
-        }
-        if (It->isMetaInstruction() || It->isCall() || It->isBranch() ||
-            It->isInlineAsm() || It->isNotDuplicable())
-          break;
-        Bytes += TII.getInstSizeInBytes(*It);
-        // A fixed q2/q3 operand copy expands into two compact word MOVs.
-        // Count that pair as one copy for the existing bounded return tail;
-        // the byte bound still applies to every emitted instruction.
-        bool SecondHalf = false;
-        if (It->getOpcode() == AVM::MOV && !Tail.empty() &&
-            Tail.back()->getOpcode() == AVM::MOV) {
-          const MachineInstr &Lo = *Tail.back();
-          Register D = TRI.getMatchingSuperReg(Lo.getOperand(0).getReg(),
-                                               AVM::sub_lo16, &AVM::GPR32RegClass);
-          Register S = TRI.getMatchingSuperReg(Lo.getOperand(1).getReg(),
-                                               AVM::sub_lo16, &AVM::GPR32RegClass);
-          SecondHalf = D && S &&
-              It->getOperand(0).getReg() == TRI.getSubReg(D, AVM::sub_hi16) &&
-              It->getOperand(1).getReg() == TRI.getSubReg(S, AVM::sub_hi16);
-        }
-        Instructions += !SecondHalf;
-        Tail.push_back(&*It);
-        HasReturn = It->isReturn();
-        if (HasReturn || Bytes > 16 || Instructions > 8)
-          break;
-      }
-      if (HasReturn || It != BB->end() || BB->succ_size() != 1 ||
-          BB->getNextNode() != *BB->succ_begin())
-        break;
-      BB = *BB->succ_begin();
-      It = BB->begin();
-    }
-    if (!HasReturn || Bytes > 16 || Instructions > 8)
-      continue;
-
-    DebugLoc DL = Op->getDebugLoc();
-    auto *Divide = MF.CreateMachineBasicBlock(MBB.getBasicBlock());
-    auto *Bypass = MF.CreateMachineBasicBlock(MBB.getBasicBlock());
-    MF.insert(std::next(MBB.getIterator()), Divide);
-    MF.push_back(Bypass);
-    // The copied epilogue starts with the unwind state from before the
-    // original epilogue, rather than the state after its final register pop.
-    if (llvm::any_of(Tail, [](const MachineInstr *MI) {
-          return MI->isCFIInstruction();
-        })) {
-      auto *First = const_cast<MachineInstr *>(Tail.front());
-      unsigned Remember = MF.addFrameInst(
-          MCCFIInstruction::createRememberState(nullptr));
-      unsigned Restore = MF.addFrameInst(
-          MCCFIInstruction::createRestoreState(nullptr));
-      BuildMI(*First->getParent(), First, DL, TII.get(TargetOpcode::CFI_INSTRUCTION))
-          .addCFIIndex(Remember);
-      BuildMI(*Bypass, Bypass->end(), DL, TII.get(TargetOpcode::CFI_INSTRUCTION))
-          .addCFIIndex(Restore);
-    }
-    // Pseudo expansion has already run. q2 <-> q3 needs two compact word
-    // moves; the native MOV32 encoding requires at least one of q0/q1.
-    Register BypassSource = BypassKeepsInput ? NativeDest : Source;
-    if (Dest == BypassSource) {
-      // q2 still holds the complete original input.
-    } else if (AVM::UpperGPR32RegClass.contains(Dest, BypassSource)) {
-      BuildMI(*Bypass, Bypass->end(), DL, TII.get(AVM::MOV),
-              TRI.getSubReg(Dest, AVM::sub_lo16))
-          .addReg(TRI.getSubReg(BypassSource, AVM::sub_lo16));
-      BuildMI(*Bypass, Bypass->end(), DL, TII.get(AVM::MOV),
-              TRI.getSubReg(Dest, AVM::sub_hi16))
-          .addReg(TRI.getSubReg(BypassSource, AVM::sub_hi16));
-    } else {
-      BuildMI(*Bypass, Bypass->end(), DL, TII.get(AVM::MOV32_F2), Dest)
-          .addReg(BypassSource);
-    }
-    for (const MachineInstr *MI : Tail)
-      Bypass->insert(Bypass->end(), MF.CloneMachineInstr(MI));
-    auto Setup = OperandCopy ? OperandCopy->getIterator() : Op;
-    auto Split = BypassKeepsInput ? Op : Setup;
-    if (ConditionLoad) {
-      if (ConditionReg) {
-        ConditionLoad->setDesc(TII.get(AVM::LDSP16));
-        ConditionLoad->getOperand(0).setReg(ConditionReg);
-        Test->getOperand(0).setReg(ConditionReg);
-      }
-      MBB.splice(Setup, &MBB, ConditionLoad->getIterator());
-    }
-    MBB.splice(Setup, &MBB, Test);
-    Divide->splice(Divide->end(), &MBB, Split, MBB.end());
-    Low->eraseFromParent();
-    High->eraseFromParent();
-    Divide->transferSuccessorsAndUpdatePHIs(&MBB);
-    MBB.addSuccessor(Divide);
-    MBB.addSuccessor(Bypass);
-    BuildMI(MBB, MBB.end(), DL, TII.get(BranchOpcodes[Condition]))
-        .addMBB(Bypass);
+    for (MachineBasicBlock &Block : MF)
+      for (MachineInstr &MI : Block)
+        for (MachineOperand &MO : MI.operands())
+          if (MO.isReg() && MO.isUse())
+            MO.setIsKill(false);
+    recomputeCanonicalLiveIns(MF, TII.getRegisterInfo());
+    // Bound code growth and the number of copied unwind states to one split.
     return true;
   }
   return false;
@@ -1525,6 +825,8 @@ public:
         Changed |= selectByBitOne(MBB, TII);
       Changed |= reuseBooleanCompareFlags(MBB, TII);
     }
+    // Removing copies across edges changes which values reach each block.
+    // Repair live-ins before computing ranges and deleting local copies.
     bool ChangedCopies = false;
     for (MachineBasicBlock &MBB : MF)
       ChangedCopies |=
@@ -1535,32 +837,13 @@ public:
     }
     AVMRegisterRange Ranges(MF, TII);
     for (MachineBasicBlock &MBB : MF) {
-      Changed |= cleanRegisterAndStackValues(MBB, TII, Ranges);
+      Changed |= AVM::cleanRegisterAndStackValues(MBB, TII, Ranges);
       Changed |= forwardCompareCopies(MBB, TII);
       Changed |= retargetImmediateCopies(MBB, TII);
       Changed |= materializeBitwiseConstantsInUpperRegisters(MBB, TII);
     }
-    SmallVector<MachineBasicBlock *, 16> Blocks;
-    for (MachineBasicBlock &MBB : MF)
-      Blocks.push_back(&MBB);
-    bool ChangedCFG = false;
-    for (MachineBasicBlock *MBB : Blocks)
-      if (branchAroundExpensiveSelect(*MBB, TII)) {
-        ChangedCFG = true;
-        break; // Bound code growth and the number of copied unwind states.
-      }
-    if (ChangedCFG) {
-      Blocks.clear();
-      for (MachineBasicBlock &MBB : MF) {
-        Blocks.push_back(&MBB);
-        for (MachineInstr &MI : MBB)
-          for (MachineOperand &MO : MI.operands())
-            if (MO.isReg() && MO.isUse())
-              MO.setIsKill(false);
-      }
-      recomputeCanonicalLiveIns(MF, TII.getRegisterInfo());
-    }
-    Changed |= ChangedCFG;
+    // The range analysis is valid only for the original CFG.
+    Changed |= optimizeReturnSelect(MF, TII);
     return Changed;
   }
 };
