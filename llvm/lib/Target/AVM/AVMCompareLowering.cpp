@@ -2,6 +2,7 @@
 
 #include "AVMISelLowering.h"
 #include "AVMISelLoweringUtils.h"
+#include "AVMSelectionDAGInfo.h"
 #include "llvm/CodeGen/SelectionDAG.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/KnownBits.h"
@@ -85,6 +86,13 @@ static SDValue getCompareWord(SDValue Value, const SDLoc &DL,
   return DAG.getNode(ISD::TRUNCATE, DL, MVT::i16, Value);
 }
 
+static bool isLoadedProgramPointer(SDValue Value) {
+  Value = stripProgramPointerNormalization(Value);
+  const auto *Load = dyn_cast<LoadSDNode>(Value);
+  return Load && Value.getResNo() == 0 && Load->getMemoryVT() == MVT::i24 &&
+         Load->getAddressSpace() == 1;
+}
+
 // Keep classification word narrowing tied to binary32 representations. In
 // particular, changing the comparison shape of i64 helper words can increase
 // branch/register costs even when an isolated word comparison is cheaper.
@@ -129,6 +137,16 @@ static std::pair<SDValue, SDValue> getAVMCompare(SDValue LHS, SDValue RHS,
   }
 
   if (LHS.getValueType() == MVT::i32) {
+    if (ISD::isIntEqualitySetCC(CC) && isNullConstant(RHS) &&
+        isLoadedProgramPointer(LHS)) {
+      // A loaded program pointer is null exactly when both words are zero.
+      SDValue Low = AVM::getI32Word(LHS, 0, DL, DAG);
+      SDValue High = AVM::getI32Word(LHS, 1, DL, DAG);
+      SDValue AnyBit = DAG.getNode(ISD::OR, DL, MVT::i16, Low, High);
+      return getAVMCompare(AnyBit, DAG.getConstant(0, DL, MVT::i16), CC, DL,
+                           DAG);
+    }
+
     // Sign tests introduced by high-word extraction (for example sqrtf's
     // negative-input guard) depend only on the high word, even when the low
     // word is unknown. Do not materialize a pair or issue CMP32 for them.

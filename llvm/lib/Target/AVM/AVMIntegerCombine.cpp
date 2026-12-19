@@ -117,6 +117,43 @@ static bool foldDivRemSum(BinaryOperator &Quotient) {
   return true;
 }
 
+// Program pointers occupy three bytes. For an inbounds lookup from the
+// start of a known flash object, the byte offset is at most its size (one
+// past the end). Scale in a word and retain the full address for the add,
+// including any carry across a 64 KiB boundary.
+static bool narrowFlashIndex(GetElementPtrInst &GEP) {
+  if (!GEP.isInBounds() || GEP.getAddressSpace() != 1 ||
+      !GEP.getType()->isPointerTy())
+    return false;
+  auto *Table = dyn_cast<GlobalVariable>(GEP.getPointerOperand());
+  if (!Table || !Table->isConstant() || !Table->hasDefinitiveInitializer())
+    return false;
+  if (GEP.getNumIndices() != 1 &&
+      !(GEP.getNumIndices() == 2 && GEP.getSourceElementType()->isArrayTy() &&
+        match(GEP.getOperand(1), m_Zero())))
+    return false;
+  auto *Index = dyn_cast<ZExtInst>(GEP.getOperand(GEP.getNumIndices()));
+  if (!Index || !Index->getType()->isIntegerTy(24) ||
+      !Index->getSrcTy()->isIntegerTy(16))
+    return false;
+  const DataLayout &DL = GEP.getDataLayout();
+  if (DL.getIndexTypeSizeInBits(GEP.getType()) != 24 ||
+      GEP.getResultElementType()->isScalableTy() ||
+      DL.getTypeAllocSize(GEP.getResultElementType()) != 3 ||
+      DL.getTypeAllocSize(Table->getValueType()) > UINT16_MAX)
+    return false;
+
+  IRBuilder<> B(&GEP);
+  Value *Offset = B.CreateMul(Index->getOperand(0), B.getInt16(3));
+  Value *Addr = B.CreateInBoundsGEP(B.getInt8Ty(), Table,
+                                    B.CreateZExt(Offset, Index->getType()));
+  GEP.replaceAllUsesWith(Addr);
+  GEP.eraseFromParent();
+  if (Index->use_empty())
+    Index->eraseFromParent();
+  return true;
+}
+
 // Inlined table readers can leave a switch on a loop-invariant index whose
 // only effect is to choose a row of a flash object. Recover the row stride
 // from the actual offsets, including the default, and select its base once.
@@ -238,9 +275,13 @@ public:
       return false;
     SmallVector<TruncInst *, 8> Truncs;
     SmallVector<BinaryOperator *, 4> Quotients;
+    SmallVector<GetElementPtrInst *, 4> FlashIndices;
     for (Instruction &I : instructions(F))
       if (auto *T = dyn_cast<TruncInst>(&I))
         Truncs.push_back(T);
+      else if (auto *GEP = dyn_cast<GetElementPtrInst>(&I);
+               GEP && GEP->getAddressSpace() == 1)
+        FlashIndices.push_back(GEP);
       else if (I.getOpcode() == Instruction::UDiv &&
                I.getType()->isIntegerTy(16))
         Quotients.push_back(cast<BinaryOperator>(&I));
@@ -249,6 +290,8 @@ public:
       Changed |= narrowShiftedClamp(*T);
     for (BinaryOperator *Q : Quotients)
       Changed |= foldDivRemSum(*Q);
+    for (GetElementPtrInst *GEP : FlashIndices)
+      Changed |= narrowFlashIndex(*GEP);
     LoopInfo &LI = getAnalysis<LoopInfoWrapperPass>().getLoopInfo();
     SmallVector<BasicBlock *, 8> Dead;
     for (BasicBlock &BB : F)
