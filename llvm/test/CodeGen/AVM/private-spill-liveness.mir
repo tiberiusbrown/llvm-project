@@ -113,8 +113,9 @@ body: |
   bb.0:
     liveins: $r4r5, $r6
     ; CHECK-LABEL: name: partially_overwritten_pair
-    ; CHECK: STACK_STORE32_PSEUDO
-    ; CHECK-NEXT: STACK_STORE16_PSEUDO
+    ; CHECK-NOT: STACK_STORE32_PSEUDO
+    ; CHECK: STACK_STORE16_PSEUDO %stack.0, 2, $r5, implicit $sp :: (store (s16) into %stack.0 + 2, align 1)
+    ; CHECK-NEXT: STACK_STORE16_PSEUDO %stack.0, 0, $r6
     ; CHECK-NEXT: $r4r5 = STACK_LOAD32_PSEUDO
     STACK_STORE32_PSEUDO %stack.0, 0, $r4r5, implicit $sp :: (store (s32) into %stack.0, align 1)
     STACK_STORE16_PSEUDO %stack.0, 0, $r6, implicit $sp :: (store (s16) into %stack.0, align 1)

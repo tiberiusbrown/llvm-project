@@ -13,7 +13,9 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallBitVector.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/CodeGen/LivePhysRegs.h"
 #include "llvm/CodeGen/LiveStacks.h"
 #include "llvm/CodeGen/MachineDominators.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
@@ -137,6 +139,74 @@ foldSpilledComplement(MachineInstr &Load, const StackAccess &Access,
   return true;
 }
 
+// Prove the relation Reg == Slot rather than a single reaching value. Two
+// arms of a diamond can store different words and still agree on the register
+// holding the current contents of the slot at the join.
+static bool forwardIncomingWord(MachineInstr &Load, const StackAccess &Slot,
+                                const AVMRegisterInfo &TRI) {
+  if (Load.getOpcode() != AVM::STACK_LOAD16_PSEUDO ||
+      !Load.getMF()->getRegInfo().tracksLiveness() ||
+      Load.peekDebugInstrNum() || Load.getNumOperands() != 4 ||
+      Load.getOperand(0).getSubReg())
+    return false;
+  Register Reg = Load.getOperand(0).getReg();
+  if (!AVM::GPR16RegClass.contains(Reg))
+    return false;
+
+  SmallVector<MachineBasicBlock *, 8> Worklist{Load.getParent()};
+  SmallPtrSet<MachineBasicBlock *, 8> Visited;
+  SmallVector<MachineBasicBlock *, 8> LiveIn;
+  unsigned Budget = 96;
+  bool FoundStore = false;
+  while (!Worklist.empty()) {
+    MachineBasicBlock *MBB = Worklist.pop_back_val();
+    if (!Visited.insert(MBB).second)
+      continue;
+    // Reject backedges into the load block so its own reload cannot serve as
+    // proof.
+    auto I = MBB == Load.getParent() ? Load.getIterator() : MBB->instr_end();
+    bool Defined = false;
+    while (I != MBB->instr_begin()) {
+      MachineInstr &MI = *--I;
+      if (!Budget-- || MI.isCall() || MI.isInlineAsm() ||
+          MI.modifiesRegister(Reg, &TRI) ||
+          MI.modifiesRegister(AVM::SP, &TRI) || isBarrier(MI))
+        return false;
+      if (!MI.mayStore())
+        continue;
+      auto Store = stackAccess(MI);
+      if (!Store || Store->FI != Slot.FI)
+        continue;
+      if (MI.getOpcode() != AVM::STACK_STORE16_PSEUDO ||
+          Store->Offset != Slot.Offset || MI.getOperand(2).getReg() != Reg ||
+          MI.getOperand(2).isUndef() || MI.getOperand(2).getSubReg())
+        return false;
+      Defined = FoundStore = true;
+      break;
+    }
+    if (Defined)
+      continue;
+    if (MBB->isEntryBlock() || MBB->pred_empty() || MBB->isEHPad() ||
+        MBB->hasAddressTaken() || MBB->pred_size() > Budget)
+      return false;
+    LiveIn.push_back(MBB);
+    Budget -= MBB->pred_size();
+    for (MachineBasicBlock *Pred : MBB->predecessors()) {
+      if (Pred == Load.getParent())
+        return false;
+      Worklist.push_back(Pred);
+    }
+  }
+  if (!FoundStore)
+    return false;
+  for (MachineBasicBlock *MBB : LiveIn)
+    if (!MBB->isLiveIn(Reg)) {
+      MBB->addLiveIn(Reg);
+      MBB->sortUniqueLiveIns();
+    }
+  return true;
+}
+
 class AVMPrivateSpillCleanup final : public MachineFunctionPass {
 public:
   static char ID;
@@ -160,7 +230,7 @@ public:
     auto *Wrapper = getAnalysisIfAvailable<SlotIndexesWrapperPass>();
     SlotIndexes *Indexes = Wrapper ? &Wrapper->getSI() : nullptr;
 
-    DenseSet<int> Slots;
+    DenseSet<int> Slots, DebugSlots;
     for (int FI = 0, E = MFI.getObjectIndexEnd(); FI != E; ++FI)
       if (MFI.isSpillSlotObjectIndex(FI) && !MFI.isDeadObjectIndex(FI))
         Slots.insert(FI);
@@ -168,6 +238,14 @@ public:
     // using the fact that different spill objects cannot alias one another.
     for (MachineBasicBlock &MBB : MF)
       for (MachineInstr &MI : MBB.instrs()) {
+        // A debug location does not expose an address to the program. Its
+        // contents must remain valid, but a redundant reload can disappear.
+        if (MI.isDebugInstr()) {
+          for (const MachineOperand &MO : MI.operands())
+            if (MO.isFI())
+              DebugSlots.insert(MO.getIndex());
+          continue;
+        }
         auto Access = stackAccess(MI);
         for (const MachineOperand &MO : MI.operands())
           if (MO.isFI() && Slots.contains(MO.getIndex()) &&
@@ -181,7 +259,7 @@ public:
                   MMO->getPseudoValue()))
             if (!Access || MI.isBundled() ||
                 PSV->getFrameIndex() != Access->FI ||
-                MMO->getOffset() != Access->Offset ||
+                uint64_t(MMO->getOffset()) != Access->Offset ||
                 MMO->getSize() != LocationSize::precise(Access->Size) ||
                 MI.hasOrderedMemoryRef())
               Slots.erase(PSV->getFrameIndex());
@@ -253,6 +331,8 @@ public:
                 Src = Reg;
                 break;
               }
+          if (!Src && !Known && forwardIncomingWord(*MI, *Access, TRI))
+            Src = Dst;
           if (Src) {
             // Forwarding extends this physical register's use past any earlier
             // kill flags, including uses of its overlapping register pair.
@@ -315,6 +395,12 @@ public:
     for (MCRegister Reg : Extended)
       MF.getRegInfo().clearKillFlags(Reg);
 
+    // Keep all stores that back debug locations, even without a machine use.
+    for (int FI : DebugSlots)
+      Slots.erase(FI);
+    if (Slots.empty())
+      return Changed;
+
     // Forwarding may remove the last reader of a saved value. Compute byte
     // liveness over the CFG, independently of physical register liveness, so
     // partial overlaps, successor reads and loop-carried spills are respected.
@@ -371,6 +457,7 @@ public:
       SmallBitVector Live(NumBytes);
       for (const MachineBasicBlock *Succ : MBB.successors())
         Live |= Liveness[Succ].In;
+      SmallVector<std::pair<MachineInstr *, unsigned>, 2> NarrowStores;
       for (MachineInstr &MI : make_early_inc_range(reverse(MBB))) {
         if (MI.isDebugInstr())
           continue;
@@ -384,15 +471,68 @@ public:
         unsigned End = Start + Access->Size;
         if (MI.mayLoad()) {
           Live.set(Start, End);
-        } else {
-          bool Needed = false;
-          for (unsigned I = Start; I != End; ++I)
-            Needed |= Live.test(I);
-          if (!Needed) {
-            Erase(MI);
+          continue;
+        }
+        if (!Live.test_any(Start, End)) {
+          Erase(MI);
+          Changed = true;
+          continue;
+        }
+        if (MI.getOpcode() == AVM::STACK_STORE32_PSEUDO &&
+            MI.hasOneMemOperand() && !MFI.isAliasedObjectIndex(Access->FI)) {
+          bool NeedLow = Live.test_any(Start, Start + 2);
+          bool NeedHigh = Live.test_any(Start + 2, End);
+          const MachineOperand &Src = MI.getOperand(2);
+          const MachineMemOperand *MMO = *MI.memoperands_begin();
+          const auto *PSV = dyn_cast_or_null<FixedStackPseudoSourceValue>(
+              MMO->getPseudoValue());
+          if (NeedLow != NeedHigh && Src.isReg() && !Src.getSubReg() &&
+              AVM::GPR32RegClass.contains(Src.getReg()) && MMO->isStore() &&
+              !MMO->isLoad() && !MMO->isAtomic() && !MMO->isVolatile() && PSV &&
+              PSV->getFrameIndex() == Access->FI &&
+              uint64_t(MMO->getOffset()) == Access->Offset &&
+              MMO->getSize() == LocationSize::precise(4))
+            NarrowStores.emplace_back(&MI, NeedHigh ? 2 : 0);
+        }
+        Live.reset(Start, End);
+      }
+      if (NarrowStores.empty())
+        continue;
+
+      // A wide use can read a partially defined pair. Check that the retained
+      // word can be used on its own before replacing that use.
+      const bool TracksLiveness = MF.getRegInfo().tracksLiveness();
+      LivePhysRegs LiveRegs(TRI);
+      if (TracksLiveness)
+        LiveRegs.addLiveInsNoPristines(MBB);
+      SmallVector<std::pair<MCPhysReg, const MachineOperand *>, 8> Clobbers;
+      for (MachineInstr &MI : MBB) {
+        if (&MI == NarrowStores.back().first) {
+          unsigned WordOffset = NarrowStores.pop_back_val().second;
+          MachineOperand &Src = MI.getOperand(2);
+          Register Word = TRI.getSubReg(
+              Src.getReg(), WordOffset ? AVM::sub_hi16 : AVM::sub_lo16);
+          if (!TracksLiveness || Src.isUndef() || LiveRegs.contains(Word)) {
+            const MachineMemOperand *MMO = *MI.memoperands_begin();
+            MachinePointerInfo Ptr =
+                MMO->getPointerInfo().getWithOffset(WordOffset);
+            // Rewrite in place to keep the instruction's slot index.
+            MI.setDesc(TII.get(AVM::STACK_STORE16_PSEUDO));
+            MI.getOperand(1).setImm(MI.getOperand(1).getImm() + WordOffset);
+            Src.setReg(Word);
+            Src.setIsKill(false);
+            Src.setIsRenamable(false);
+            MI.setMemRefs(MF,
+                          {MF.getMachineMemOperand(MMO, Ptr, LLT::scalar(16))});
             Changed = true;
           }
-          Live.reset(Start, End);
+          if (NarrowStores.empty())
+            break;
+        }
+        if (TracksLiveness && !MI.isDebugInstr()) {
+          LiveRegs.removeDefs(MI);
+          Clobbers.clear();
+          LiveRegs.stepForward(MI, Clobbers);
         }
       }
     }
