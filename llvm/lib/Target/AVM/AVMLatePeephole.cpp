@@ -294,12 +294,22 @@ static bool materializePairConstantsInUpperRegisters(MachineBasicBlock &MBB,
 static bool isPlainPhysicalCopy(const MachineInstr &MI) {
   return (MI.getOpcode() == AVM::MOV || MI.getOpcode() == AVM::MOV_RR ||
           MI.getOpcode() == AVM::MOV32 || MI.getOpcode() == AVM::MOV32_F2) &&
-         MI.getNumOperands() == 2 && !MI.getOperand(1).isUndef();
+         MI.getNumOperands() == 2 && !MI.isBundled() &&
+         !MI.getOperand(1).isUndef();
 }
 
-// A fallthrough block can repeat a copy already made on its only incoming
-// edge. Prove equality backwards rather than assuming allocation kept either
-// register unchanged. Stop at joins, cycles, calls and every overlapping def.
+static bool isAddressOffset(const MachineInstr &MI, Register Dest) {
+  return (MI.getOpcode() == AVM::ADDIS8 || MI.getOpcode() == AVM::COLDADDIS8) &&
+         !MI.isBundled() && MI.getNumOperands() == 3 &&
+         MI.getOperand(0).getReg() == Dest &&
+         MI.getOperand(1).getReg() == Dest && !MI.getOperand(1).isUndef() &&
+         MI.getOperand(2).isImm();
+}
+
+// A fallthrough block can repeat a copy or a base plus offset already
+// computed on its only incoming edge. Stop at joins, cycles, calls and every
+// overlapping def. The intervening memory accesses stay in their original
+// order.
 static bool removeCopiesFromSinglePredecessors(MachineBasicBlock &MBB,
                                                const AVMRegisterInfo &TRI) {
   bool Changed = false;
@@ -320,6 +330,7 @@ static bool removeCopiesFromSinglePredecessors(MachineBasicBlock &MBB,
     Visited.insert(Block);
     SmallVector<MachineInstr *, 32> Instructions;
     bool Proven = false;
+    bool RemoveOffset = false;
     unsigned Budget = 64;
     while (Budget && !Proven) {
       bool Clobbered = false;
@@ -338,6 +349,20 @@ static bool removeCopiesFromSinglePredecessors(MachineBasicBlock &MBB,
           Proven = true;
           break;
         }
+        // For an offset address the earlier copy must have the same direction.
+        // A reversed copy would have updated the base instead.
+        if (Scan != Block->begin() && It != MBB.end() &&
+            isAddressOffset(MI, Dest) && isAddressOffset(*It, Dest) &&
+            MI.getOperand(2).getImm() == It->getOperand(2).getImm()) {
+          MachineInstr &Base = *std::prev(Scan);
+          if (isPlainPhysicalCopy(Base) &&
+              Base.getOperand(0).getReg() == Dest &&
+              Base.getOperand(1).getReg() == Source) {
+            Instructions.push_back(&Base);
+            RemoveOffset = Proven = true;
+            break;
+          }
+        }
         // modifiesRegister also checks aliases and register-mask clobbers.
         if (MI.modifiesRegister(Dest, &TRI) ||
             MI.modifiesRegister(Source, &TRI)) {
@@ -345,8 +370,9 @@ static bool removeCopiesFromSinglePredecessors(MachineBasicBlock &MBB,
           break;
         }
       }
-      if (Proven || Clobbered || !Budget || Block->pred_size() != 1 ||
-          Block->hasAddressTaken() || Block->isEHPad())
+      if (Proven || Clobbered || !Budget || Block->isEntryBlock() ||
+          Block->pred_size() != 1 || Block->hasAddressTaken() ||
+          Block->isEHPad())
         break;
       Block = *Block->pred_begin();
       if (!Visited.insert(Block).second)
@@ -366,6 +392,8 @@ static bool removeCopiesFromSinglePredecessors(MachineBasicBlock &MBB,
           else
             MO.setIsKill(false);
         }
+    if (RemoveOffset)
+      It = MBB.erase(It);
     Copy.eraseFromParent();
     Changed = true;
   }

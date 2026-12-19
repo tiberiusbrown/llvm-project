@@ -1,0 +1,146 @@
+# RUN: llc -mtriple=avm -O2 -run-pass=avm-late-peephole \
+# RUN:   -verify-machineinstrs %s -o - | FileCheck %s
+
+---
+name: reuse_local_address
+tracksRegLiveness: true
+body: |
+  bb.0:
+    ; CHECK-LABEL: name: reuse_local_address
+    ; CHECK: $r5 = MOV {{(killed )?}}$r4
+    ; CHECK-NEXT: $r5 = ADDIS8 {{(killed )?}}$r5, -4
+    ; CHECK-NEXT: $r0r1 = LD32 $r5
+    ; CHECK-NEXT: ST32 {{(killed )?}}$r5, {{(killed )?}}$r0r1
+    liveins: $r4
+    $r5 = MOV $r4
+    $r5 = ADDIS8 killed $r5, -4
+    $r0r1 = LD32 killed $r5
+    $r5 = MOV killed $r4
+    $r5 = ADDIS8 killed $r5, -4
+    ST32 killed $r5, killed $r0r1
+    RET implicit-def dead $sp, implicit $sp
+...
+---
+name: reuse_predecessor_address
+tracksRegLiveness: true
+body: |
+  bb.0:
+    ; CHECK-LABEL: name: reuse_predecessor_address
+    ; CHECK: $r2r3 = LD32 {{(killed )?}}$r4
+    ; CHECK-NEXT: $r5 = MOV {{(killed )?}}$r4
+    ; CHECK-NEXT: $r5 = ADDIS8 {{(killed )?}}$r5, -4
+    ; CHECK-NEXT: $r0r1 = LD32 $r5
+    ; CHECK-NEXT: CMP32 {{(killed )?}}$r2r3, {{(killed )?}}$r0r1
+    successors: %bb.1, %bb.2
+    liveins: $r4
+    $r2r3 = LD32 $r4
+    $r5 = MOV $r4
+    $r5 = ADDIS8 killed $r5, -4
+    $r0r1 = LD32 killed $r5
+    CMP32 $r2r3, $r0r1, implicit-def $cc
+    RELAX_BR_SGE %bb.2, implicit $cc
+
+  bb.1:
+    ; CHECK: bb.1:
+    ; CHECK: liveins: {{.*}}$r4r5
+    ; CHECK: ST32 {{(killed )?}}$r4, {{(killed )?}}$r0r1
+    ; CHECK-NEXT: ST32 {{(killed )?}}$r5, {{(killed )?}}$r2r3
+    liveins: $r0r1, $r2r3, $r4
+    ST32 $r4, killed $r0r1
+    $r5 = MOV killed $r4
+    $r5 = ADDIS8 killed $r5, -4
+    ST32 killed $r5, killed $r2r3
+    RET implicit-def dead $sp, implicit $sp
+
+  bb.2:
+    RET implicit-def dead $sp, implicit $sp
+...
+---
+name: keep_different_offset
+tracksRegLiveness: true
+body: |
+  bb.0:
+    ; CHECK-LABEL: name: keep_different_offset
+    ; CHECK: $r0r1 = LD32 {{(killed )?}}$r5
+    ; CHECK-NEXT: $r5 = MOV {{(killed )?}}$r4
+    ; CHECK-NEXT: $r5 = ADDIS8 {{(killed )?}}$r5, -8
+    ; CHECK-NEXT: ST32 {{(killed )?}}$r5, {{(killed )?}}$r0r1
+    liveins: $r4
+    $r5 = MOV $r4
+    $r5 = ADDIS8 killed $r5, -4
+    $r0r1 = LD32 killed $r5
+    $r5 = MOV killed $r4
+    $r5 = ADDIS8 killed $r5, -8
+    ST32 killed $r5, killed $r0r1
+    RET implicit-def dead $sp, implicit $sp
+...
+---
+name: keep_after_source_alias_clobber
+tracksRegLiveness: true
+body: |
+  bb.0:
+    ; CHECK-LABEL: name: keep_after_source_alias_clobber
+    ; CHECK: $r6r7 = LD32 $r4
+    ; CHECK-NEXT: $r5 = MOV {{(killed )?}}$r6
+    ; CHECK-NEXT: $r5 = ADDIS8 {{(killed )?}}$r5, -4
+    liveins: $r4, $r6
+    $r5 = MOV $r6
+    $r5 = ADDIS8 killed $r5, -4
+    $r0r1 = LD32 killed $r5
+    $r6r7 = LD32 $r4
+    $r5 = MOV killed $r6
+    $r5 = ADDIS8 killed $r5, -4
+    ST32 killed $r5, killed $r0r1
+    RET implicit-def dead $sp, implicit $sp
+...
+---
+name: keep_after_destination_alias_clobber
+tracksRegLiveness: true
+body: |
+  bb.0:
+    ; CHECK-LABEL: name: keep_after_destination_alias_clobber
+    ; CHECK: $r4r5 = LD32 $r6
+    ; CHECK-NEXT: ST32 $r6, {{(killed )?}}$r4r5
+    ; CHECK-NEXT: $r5 = MOV {{(killed )?}}$r6
+    ; CHECK-NEXT: $r5 = ADDIS8 {{(killed )?}}$r5, -4
+    liveins: $r6
+    $r5 = MOV $r6
+    $r5 = ADDIS8 killed $r5, -4
+    $r0r1 = LD32 killed $r5
+    $r4r5 = LD32 $r6
+    ST32 $r6, killed $r4r5
+    $r5 = MOV killed $r6
+    $r5 = ADDIS8 killed $r5, -4
+    ST32 killed $r5, killed $r0r1
+    RET implicit-def dead $sp, implicit $sp
+...
+---
+name: keep_join_address
+tracksRegLiveness: true
+body: |
+  bb.0:
+    ; CHECK-LABEL: name: keep_join_address
+    successors: %bb.1, %bb.2
+    liveins: $r0r1, $r4
+    TST16 $r4, implicit-def $cc
+    RELAX_BR_EQ %bb.2, implicit $cc
+
+  bb.1:
+    successors: %bb.2
+    liveins: $r0r1, $r4
+    $r5 = MOV $r4
+    $r5 = ADDIS8 killed $r5, -4
+    ST32 killed $r5, $r0r1
+    RELAX_JMP %bb.2
+
+  bb.2:
+    ; CHECK: bb.2:
+    ; CHECK: $r5 = MOV {{(killed )?}}$r4
+    ; CHECK-NEXT: $r5 = ADDIS8 {{(killed )?}}$r5, -4
+    ; CHECK-NEXT: ST32 {{(killed )?}}$r5, {{(killed )?}}$r0r1
+    liveins: $r0r1, $r4
+    $r5 = MOV killed $r4
+    $r5 = ADDIS8 killed $r5, -4
+    ST32 killed $r5, killed $r0r1
+    RET implicit-def dead $sp, implicit $sp
+...
