@@ -6,6 +6,7 @@
 #include "AVMSubtarget.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/BinaryFormat/AVM.h"
 #include "llvm/CodeGen/CallingConvLower.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunction.h"
@@ -68,6 +69,38 @@ namespace {
 constexpr MCPhysReg AVMArgUnits[] = {AVM::R4, AVM::R5, AVM::R6, AVM::R7};
 constexpr MCPhysReg AVMArgPairs[] = {AVM::R4R5, AVM::R6R7};
 
+static bool isProgramPointer(const ISD::ArgFlagsTy &Flags) {
+  return Flags.isPointer() && Flags.getPointerAddrSpace() == 1;
+}
+
+// Classify the whole argument before assigning its legalized parts. Its
+// register container and the bytes stored on the stack have different sizes.
+struct ArgumentLayout {
+  uint64_t Bits;
+  unsigned Units;
+  unsigned StackBytes;
+
+  template <typename ArgT>
+  explicit ArgumentLayout(const ArgT &Arg)
+      : Bits(isProgramPointer(Arg.Flags) ? AVM::ProgramAddressBits
+                                         : Arg.ArgVT.getFixedSizeInBits()),
+        Units(Bits <= 16   ? 1
+              : Bits <= 32 ? 2
+                           : 4),
+        StackBytes(divideCeil(Bits, uint64_t(8))) {
+    if (Bits > 64)
+      report_fatal_error("unsupported AVM scalar argument size");
+  }
+
+  MVT stackPartType(MVT ValVT, unsigned Offset) const {
+    assert(Offset < StackBytes && "argument part exceeds its stack slot");
+    unsigned Remaining = StackBytes - Offset;
+    if (Remaining < ValVT.getStoreSize())
+      return MVT::getIntegerVT(Remaining * 8);
+    return ValVT;
+  }
+};
+
 static MCPhysReg getAVMArgRegister(unsigned Unit, MVT VT) {
   if (VT == MVT::i32 || VT == MVT::f32) {
     assert(Unit % 2 == 0 && Unit < 4 && "unaligned AVM pair argument");
@@ -89,13 +122,8 @@ static void analyzeAVMArguments(const SmallVectorImpl<ArgT> &Args,
     while (J != E && Args[J].OrigArgIndex == Args[I].OrigArgIndex)
       ++J;
 
-    uint64_t Bits = Args[I].ArgVT.getFixedSizeInBits();
-    if (Args[I].Flags.isPointer() && Args[I].Flags.getPointerAddrSpace() == 1)
-      Bits = 24;
-    if (Bits > 64)
-      report_fatal_error("unsupported AVM scalar argument size");
-    unsigned StackBytes = divideCeil(Bits, uint64_t(8));
-    unsigned Units = Bits <= 16 ? 1 : Bits <= 32 ? 2 : 4;
+    const ArgumentLayout Layout(Args[I]);
+    unsigned Units = Layout.Units;
     unsigned UnitAlign = Units == 1 ? 1 : 2;
     unsigned FirstUnit = alignTo(UnitCursor, UnitAlign);
     bool UseRegisters = !RegistersClosed && FirstUnit + Units <= 4 &&
@@ -106,7 +134,7 @@ static void analyzeAVMArguments(const SmallVectorImpl<ArgT> &Args,
       UnitCursor = FirstUnit + Units;
     } else {
       RegistersClosed = true;
-      StackBase = State.AllocateStack(StackBytes, Align(1));
+      StackBase = State.AllocateStack(Layout.StackBytes, Align(1));
     }
 
     for (unsigned Part = I; Part != J; ++Part) {
@@ -115,7 +143,7 @@ static void analyzeAVMArguments(const SmallVectorImpl<ArgT> &Args,
         unsigned Unit = FirstUnit + Args[Part].PartOffset / 2;
         MVT LocVT = ValVT == MVT::i8 ? MVT::i16 : ValVT;
         CCValAssign::LocInfo LocInfo = CCValAssign::Full;
-        if (LocVT == MVT::i16 && Bits < 16)
+        if (LocVT == MVT::i16 && Layout.Bits < 16)
           LocInfo =
               Args[Part].Flags.isSExt() ? CCValAssign::SExt : CCValAssign::ZExt;
         MCPhysReg Reg = State.AllocateReg(getAVMArgRegister(Unit, LocVT));
@@ -124,13 +152,8 @@ static void analyzeAVMArguments(const SmallVectorImpl<ArgT> &Args,
         continue;
       }
 
-      MVT LocVT = ValVT;
       unsigned PartOffset = Args[Part].PartOffset;
-      assert(PartOffset < StackBytes && "argument part exceeds its stack slot");
-      // The last part may occupy fewer bytes than its legalized register type.
-      unsigned Remaining = StackBytes - PartOffset;
-      if (Remaining < ValVT.getStoreSize())
-        LocVT = MVT::getIntegerVT(Remaining * 8);
+      MVT LocVT = Layout.stackPartType(ValVT, PartOffset);
       CCValAssign::LocInfo LocInfo =
           LocVT == ValVT ? CCValAssign::Full : CCValAssign::Trunc;
       State.addLoc(CCValAssign::getMem(Part, ValVT, StackBase + PartOffset,
@@ -146,10 +169,9 @@ static bool analyzeAVMReturns(const SmallVectorImpl<ArgT> &Args,
   unsigned Unit = 0;
   for (unsigned I = 0; I != Args.size(); ++I) {
     MVT ValVT = Args[I].VT;
-    uint64_t ABIBits =
-        Args[I].Flags.isPointer() && Args[I].Flags.getPointerAddrSpace() == 1
-            ? 32
-            : Args[I].ArgVT.getSizeInBits().getFixedValue();
+    uint64_t ABIBits = isProgramPointer(Args[I].Flags)
+                           ? 32
+                           : Args[I].ArgVT.getSizeInBits().getFixedValue();
     MVT LocVT = ABIBits <= 16 ? MVT::i16 : ValVT;
     if ((ValVT != MVT::i8 && ValVT != MVT::i16 && ValVT != MVT::i32 &&
          ValVT != MVT::f32) ||
@@ -2605,7 +2627,8 @@ SDValue AVMTargetLowering::LowerFormalArguments(
 
     assert(VA.isMemLoc() && "invalid AVM formal-argument location");
     unsigned Size = VA.getLocVT().getStoreSize();
-    int FI = MFI.CreateFixedObject(Size, VA.getLocMemOffset() + 3, true);
+    int FI = MFI.CreateFixedObject(
+        Size, VA.getLocMemOffset() + AVM::ReturnAddressSize, true);
     SDValue FIN = DAG.getFrameIndex(FI, MVT::i16);
     MachinePointerInfo PtrInfo = MachinePointerInfo::getFixedStack(MF, FI);
     SDValue Load;
@@ -2638,7 +2661,8 @@ SDValue AVMTargetLowering::LowerFormalArguments(
     Chain = DAG.getNode(ISD::TokenFactor, DL, MVT::Other, Copy, Chain);
   }
   if (IsVarArg) {
-    int FI = MFI.CreateFixedObject(1, CCInfo.getStackSize() + 3, true);
+    int FI = MFI.CreateFixedObject(
+        1, CCInfo.getStackSize() + AVM::ReturnAddressSize, true);
     Info->setVarArgsFrameIndex(FI);
   }
   return Chain;
@@ -2758,8 +2782,7 @@ SDValue AVMTargetLowering::LowerCall(CallLoweringInfo &CLI,
         else
           Arg = DAG.getZeroExtendInReg(Arg, DL, NarrowVT);
       }
-      if (CLI.Outs[I].Flags.isPointer() &&
-          CLI.Outs[I].Flags.getPointerAddrSpace() == 1)
+      if (isProgramPointer(CLI.Outs[I].Flags))
         Arg = DAG.getNode(AVMISD::NORMALIZE_PROGPTR, DL, MVT::i32, Arg);
       RegsToPass.emplace_back(VA.getLocReg(), Arg);
       continue;
@@ -2884,8 +2907,7 @@ AVMTargetLowering::LowerReturn(SDValue Chain, CallingConv::ID CallConv,
       assert(VA.getLocInfo() == CCValAssign::Full &&
              "unsupported AVM return conversion");
     unsigned ValueIndex = VA.getValNo();
-    if (Outs[ValueIndex].Flags.isPointer() &&
-        Outs[ValueIndex].Flags.getPointerAddrSpace() == 1)
+    if (isProgramPointer(Outs[ValueIndex].Flags))
       Value = DAG.getNode(AVMISD::NORMALIZE_PROGPTR, DL, MVT::i32, Value);
     Chain = DAG.getCopyToReg(Chain, DL, VA.getLocReg(), Value, Glue);
     Glue = Chain.getValue(1);

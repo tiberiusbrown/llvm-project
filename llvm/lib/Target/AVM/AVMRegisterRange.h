@@ -8,6 +8,7 @@
 #ifndef LLVM_LIB_TARGET_AVM_AVMREGISTERRANGE_H
 #define LLVM_LIB_TARGET_AVM_AVMREGISTERRANGE_H
 
+#include "AVMRegisterFacts.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/CodeGen/Register.h"
@@ -44,7 +45,7 @@ public:
       unsigned Constant = 0;
       bool Reversed = false;
     } CC;
-    explicit State(unsigned Size = 8, bool Reachable = false);
+    explicit State(unsigned Size = AVM::NumWordRegs, bool Reachable = false);
   };
 
   AVMRegisterRange(MachineFunction &MF, const AVMInstrInfo &TII);
@@ -58,9 +59,8 @@ private:
   DenseMap<const MachineBasicBlock *, State> Entries;
   DenseMap<int64_t, unsigned> Slots;
   SmallVector<unsigned, 16> Thresholds;
-  unsigned Size = 8;
+  unsigned Size = AVM::NumWordRegs;
 
-  unsigned index(Register R) const;
   std::optional<std::pair<int64_t, uint64_t>>
   privateAccess(const MachineInstr &MI) const;
   void refine(State &S, unsigned Condition) const;

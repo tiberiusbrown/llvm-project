@@ -1,4 +1,4 @@
-//===- AVM.h - AVM stack ABI metadata -----------------------------*- C++ -*-===//
+//===- AVM.h - AVM binary format and stack ABI -------------------*- C++ -*-===//
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
@@ -9,6 +9,16 @@
 
 namespace llvm::AVM {
 inline constexpr uint8_t RuntimeVersion = 6;
+
+// A register pair holds a program address, but the upper byte is padding.
+inline constexpr unsigned ProgramAddressBits = 24;
+inline constexpr unsigned ProgramAddressSize = ProgramAddressBits / 8;
+inline constexpr uint32_t ProgramAddressMask =
+    (uint32_t{1} << ProgramAddressBits) - 1;
+
+constexpr bool isProgramAddress(uint64_t Address) {
+  return Address <= ProgramAddressMask;
+}
 
 constexpr bool isPagedSRAMAddress(uint64_t Address) {
   return Address >= 0x0100 && Address < 0x0500;
@@ -25,7 +35,7 @@ constexpr uint8_t pagedSRAMSecondary(unsigned Kind, unsigned Reg,
 
 inline constexpr uint64_t StackLimit = 256;
 inline constexpr uint64_t StackTop = 0xA00;
-inline constexpr uint64_t ReturnAddressSize = 3;
+inline constexpr uint64_t ReturnAddressSize = ProgramAddressSize;
 
 // .avm.stackcalls consists of 9-byte records, with no padding:
 // caller (3-byte relocated text address), callee (3-byte relocated text address

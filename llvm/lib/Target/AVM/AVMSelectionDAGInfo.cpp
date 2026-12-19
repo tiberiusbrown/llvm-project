@@ -6,15 +6,14 @@
 #include "AVMInstrInfo.h"
 #include "AVMSystemServiceInfo.h"
 #include "AVMSubtarget.h"
+#include "llvm/BinaryFormat/AVM.h"
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/SelectionDAG.h"
 #include "llvm/IR/GlobalVariable.h"
 
 using namespace llvm;
 
-namespace {
-
-static SDValue stripProgramPointerNormalization(SDValue Value) {
+SDValue llvm::stripProgramPointerNormalization(SDValue Value) {
   for (;;) {
     if (Value.getOpcode() == AVMISD::NORMALIZE_PROGPTR) {
       Value = Value.getOperand(0);
@@ -34,11 +33,13 @@ static SDValue stripProgramPointerNormalization(SDValue Value) {
       Mask = dyn_cast<ConstantSDNode>(Candidate);
       Candidate = Value.getOperand(1);
     }
-    if (!Mask || Mask->getZExtValue() != 0xffffff)
+    if (!Mask || Mask->getZExtValue() != AVM::ProgramAddressMask)
       return Value;
     Value = Candidate;
   }
 }
+
+namespace {
 
 static SDValue
 emitCopyOrMoveService(unsigned Opcode, SelectionDAG &DAG, const SDLoc &DL,

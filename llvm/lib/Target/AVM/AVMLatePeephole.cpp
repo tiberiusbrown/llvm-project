@@ -3,6 +3,7 @@
 #include "AVM.h"
 #include "AVMCostModel.h"
 #include "AVMInstrInfo.h"
+#include "AVMRegisterFacts.h"
 #include "AVMRegisterRange.h"
 #include "AVMSubtarget.h"
 #include "llvm/ADT/DenseMap.h"
@@ -506,36 +507,6 @@ static bool isWordCompare(const MachineInstr &MI) {
   return MI.getOpcode() == AVM::CMP || MI.getOpcode() == AVM::CMP_RR;
 }
 
-static bool producesZeroExtendedByte(const MachineInstr &MI) {
-  switch (MI.getOpcode()) {
-  case AVM::LDI8:
-  case AVM::COLDLDI8:
-  case AVM::LD8U:
-  case AVM::F5LD8U:
-  case AVM::DPLD8U:
-  case AVM::LDM8U:
-  case AVM::LDM8U_PAGED:
-  case AVM::LDSP8U:
-  case AVM::LDSP8U_COMPACT:
-  case AVM::LDP8U:
-  case AVM::LDP8U_POST:
-  case AVM::F7LD8U_POST:
-  case AVM::GPLD8U_POST:
-  case AVM::ZEXT8:
-  case AVM::MUL8:
-  case AVM::BOOL:
-  case AVM::CSET_EQ:
-  case AVM::CSET_NE:
-  case AVM::CSET_ULT:
-  case AVM::CSET_UGE:
-  case AVM::CSET_SLT:
-  case AVM::CSET_SGE:
-    return true;
-  default:
-    return false;
-  }
-}
-
 // Facts are local to a basic block. Identities describe values rather than
 // mutable registers, and known bits describe the complete 16-bit word.
 struct WordValue {
@@ -554,22 +525,14 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
                                         const AVMInstrInfo &TII,
                                         const AVMRegisterRange &Ranges) {
   const AVMRegisterInfo &TRI = TII.getRegisterInfo();
-  constexpr MCPhysReg Words[] = {AVM::R0, AVM::R1, AVM::R2, AVM::R3,
-                                 AVM::R4, AVM::R5, AVM::R6, AVM::R7};
-  auto Index = [&](Register R) {
-    for (unsigned I = 0; I != 8; ++I)
-      if (R == Words[I])
-        return I;
-    return 8u;
-  };
   unsigned NextIdentity = 0;
   auto Fresh = [&]() { return WordValue{++NextIdentity}; };
-  std::array<WordValue, 8> Values;
+  std::array<WordValue, AVM::NumWordRegs> Values;
   for (WordValue &V : Values)
     V = Fresh();
   // Prefer the original holder over copies, without oscillating between
   // equivalent registers. A clobber resets both the value and its copy order.
-  std::array<unsigned, 8> CopyOrder = {};
+  std::array<unsigned, AVM::NumWordRegs> CopyOrder = {};
   unsigned NextCopy = 0;
   struct OperandRewrite {
     unsigned Operand;
@@ -586,8 +549,8 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
   DenseMap<int64_t, WordValue> Stack;
   unsigned ChangedRegisters = 0;
   auto ChangedReg = [&](Register R) {
-    for (unsigned I = 0; I != 8; ++I)
-      if (TRI.regsOverlap(R, Words[I]))
+    for (unsigned I = 0; I != AVM::NumWordRegs; ++I)
+      if (TRI.regsOverlap(R, AVM::WordRegs[I]))
         ChangedRegisters |= 1u << I;
   };
   bool Changed = false;
@@ -605,8 +568,8 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
     // IMPLICIT_DEF and other metadata can end a physical value's lifetime.
     // They emit no code, but must still invalidate facts about their defs.
     if (MI.isMetaInstruction()) {
-      for (unsigned I = 0; I != 8; ++I)
-        if (MI.modifiesRegister(Words[I], &TRI)) {
+      for (unsigned I = 0; I != AVM::NumWordRegs; ++I)
+        if (MI.modifiesRegister(AVM::WordRegs[I], &TRI)) {
           Values[I] = Fresh();
           CopyOrder[I] = 0;
         }
@@ -652,19 +615,19 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
         if (!MO.isReg() || !MO.isUse() || MO.isImplicit() || MO.isUndef() ||
             MO.getSubReg() || MO.isTied())
           continue;
-        unsigned From = Index(MO.getReg());
-        if (From == 8 || !CopyOrder[From])
+        unsigned From = AVM::getWordIndex(MO.getReg());
+        if (From == AVM::InvalidWordIndex || !CopyOrder[From])
           continue;
         const TargetRegisterClass *RC = TII.getRegClass(MI.getDesc(), Op);
         if (!RC)
           continue;
         unsigned Best = From;
-        for (unsigned I = 0; I != 8; ++I)
+        for (unsigned I = 0; I != AVM::NumWordRegs; ++I)
           if (CopyOrder[I] < CopyOrder[Best] && Values[From].equals(Values[I]) &&
-              RC->contains(Words[I]) &&
+              RC->contains(AVM::WordRegs[I]) &&
               llvm::none_of(MI.operands(), [&](const MachineOperand &Def) {
                 return Def.isReg() && Def.isDef() && Def.isEarlyClobber() &&
-                       TRI.regsOverlap(Def.getReg(), Words[I]);
+                       TRI.regsOverlap(Def.getReg(), AVM::WordRegs[I]);
               }))
             Best = I;
         if (Best == From)
@@ -672,7 +635,7 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
         unsigned Bytes = TII.getInstSizeInBytes(MI);
         unsigned Cycles = TII.getInstrLatency(nullptr, MI);
         unsigned OldOpcode = MI.getOpcode();
-        MO.setReg(Words[Best]);
+        MO.setReg(AVM::WordRegs[Best]);
         // The F1/F2/F5 pair encodings require at least one lower register.
         // If forwarding makes both operands upper, use the compact opcode.
         // Do the same for full bitwise operations when they become compact.
@@ -697,7 +660,7 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
         }
         if (TII.getInstSizeInBytes(MI) > Bytes ||
             TII.getInstrLatency(nullptr, MI) > Cycles) {
-          MO.setReg(Words[From]);
+          MO.setReg(AVM::WordRegs[From]);
           MI.setDesc(TII.get(OldOpcode));
           continue;
         }
@@ -706,9 +669,10 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
           Entry->second.Bytes = Bytes;
           Entry->second.Cycles = Cycles;
         }
-        Entry->second.Operands.push_back({Op, Words[From], CopyOrder[From]});
-        ChangedReg(Words[From]);
-        ChangedReg(Words[Best]);
+        Entry->second.Operands.push_back(
+            {Op, AVM::WordRegs[From], CopyOrder[From]});
+        ChangedReg(AVM::WordRegs[From]);
+        ChangedReg(AVM::WordRegs[Best]);
         Changed = true;
       }
     }
@@ -716,12 +680,13 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
     bool Remove = false;
     bool HandledStack = false;
     unsigned Dest = MI.getNumOperands() && MI.getOperand(0).isReg()
-                        ? Index(MI.getOperand(0).getReg())
-                        : 8;
+                        ? AVM::getWordIndex(MI.getOperand(0).getReg())
+                        : AVM::InvalidWordIndex;
+    bool HasWordDest = Dest != AVM::InvalidWordIndex;
     unsigned Opcode = MI.getOpcode();
-    if ((Opcode == AVM::MOV || Opcode == AVM::MOV_RR) && Dest != 8) {
-      unsigned Src = Index(MI.getOperand(1).getReg());
-      if (Src != 8) {
+    if ((Opcode == AVM::MOV || Opcode == AVM::MOV_RR) && HasWordDest) {
+      unsigned Src = AVM::getWordIndex(MI.getOperand(1).getReg());
+      if (Src != AVM::InvalidWordIndex) {
         Remove = Values[Dest].equals(Values[Src]);
         Results.emplace_back(Dest, MI.getOperand(1).isUndef() ? Fresh()
                                                               : Values[Src]);
@@ -730,17 +695,18 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
       }
     } else if (Opcode == AVM::MOV32 || Opcode == AVM::MOV32_F2) {
       Register D = MI.getOperand(0).getReg(), S = MI.getOperand(1).getReg();
-      unsigned DL = Index(TRI.getSubReg(D, AVM::sub_lo16));
-      unsigned DH = Index(TRI.getSubReg(D, AVM::sub_hi16));
-      unsigned SL = Index(TRI.getSubReg(S, AVM::sub_lo16));
-      unsigned SH = Index(TRI.getSubReg(S, AVM::sub_hi16));
-      if (DL != 8 && DH != 8 && SL != 8 && SH != 8 &&
+      unsigned DL = AVM::getWordIndex(TRI.getSubReg(D, AVM::sub_lo16));
+      unsigned DH = AVM::getWordIndex(TRI.getSubReg(D, AVM::sub_hi16));
+      unsigned SL = AVM::getWordIndex(TRI.getSubReg(S, AVM::sub_lo16));
+      unsigned SH = AVM::getWordIndex(TRI.getSubReg(S, AVM::sub_hi16));
+      if (DL != AVM::InvalidWordIndex && DH != AVM::InvalidWordIndex &&
+          SL != AVM::InvalidWordIndex && SH != AVM::InvalidWordIndex &&
           !MI.getOperand(1).isUndef()) {
         Remove = Values[DL].equals(Values[SL]) && Values[DH].equals(Values[SH]);
         Results.emplace_back(DL, Values[SL]);
         Results.emplace_back(DH, Values[SH]);
       }
-    } else if (Dest != 8 &&
+    } else if (HasWordDest &&
                (Opcode == AVM::LDI8 || Opcode == AVM::COLDLDI8 ||
                 Opcode == AVM::LDI16 || Opcode == AVM::COLDLDI16) &&
                MI.getOperand(1).isImm()) {
@@ -749,9 +715,9 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
         V &= 255;
       Results.emplace_back(Dest, WordValue::constant(V));
       Remove = Values[Dest].equals(Results.back().second);
-    } else if (Dest != 8 && Opcode == AVM::ZEXT8) {
-      unsigned Src = Index(MI.getOperand(1).getReg());
-      if (Src != 8) {
+    } else if (HasWordDest && Opcode == AVM::ZEXT8) {
+      unsigned Src = AVM::getWordIndex(MI.getOperand(1).getReg());
+      if (Src != AVM::InvalidWordIndex) {
         WordValue V = MI.getOperand(1).isUndef() ? Fresh() : Values[Src];
         if (ByteInput)
           V.Zero |= 0xff00;
@@ -765,13 +731,14 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
           Results.emplace_back(Dest, V);
         }
       }
-    } else if (Dest != 8 && (Opcode == AVM::XOR || Opcode == AVM::XOR_RR ||
-                             Opcode == AVM::SUB || Opcode == AVM::SUB_RR ||
-                             Opcode == AVM::AND || Opcode == AVM::AND_RR ||
-                             Opcode == AVM::OR || Opcode == AVM::OR_RR)) {
-      unsigned L = Index(MI.getOperand(1).getReg());
-      unsigned R = Index(MI.getOperand(2).getReg());
-      if (L != 8 && R != 8) {
+    } else if (HasWordDest &&
+               (Opcode == AVM::XOR || Opcode == AVM::XOR_RR ||
+                Opcode == AVM::SUB || Opcode == AVM::SUB_RR ||
+                Opcode == AVM::AND || Opcode == AVM::AND_RR ||
+                Opcode == AVM::OR || Opcode == AVM::OR_RR)) {
+      unsigned L = AVM::getWordIndex(MI.getOperand(1).getReg());
+      unsigned R = AVM::getWordIndex(MI.getOperand(2).getReg());
+      if (L != AVM::InvalidWordIndex && R != AVM::InvalidWordIndex) {
         WordValue A = MI.getOperand(1).isUndef() ? Fresh() : Values[L];
         WordValue B = MI.getOperand(2).isUndef() ? Fresh() : Values[R];
         WordValue V = Fresh();
@@ -796,14 +763,14 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
         Remove = Values[Dest].equals(V);
         Results.emplace_back(Dest, V);
       }
-    } else if (Dest != 8 && producesZeroExtendedByte(MI)) {
+    } else if (HasWordDest && AVM::producesZeroExtendedByte(Opcode)) {
       WordValue V = Fresh();
       V.Zero = 0xff00;
       Results.emplace_back(Dest, V);
     } else if (Opcode == AVM::LDP24 || Opcode == AVM::LDP24_POST) {
-      unsigned Hi =
-          Index(TRI.getSubReg(MI.getOperand(0).getReg(), AVM::sub_hi16));
-      if (Hi != 8) {
+      unsigned Hi = AVM::getWordIndex(
+          TRI.getSubReg(MI.getOperand(0).getReg(), AVM::sub_hi16));
+      if (Hi != AVM::InvalidWordIndex) {
         WordValue V = Fresh();
         V.Zero = 0xff00;
         Results.emplace_back(Hi, V);
@@ -814,9 +781,9 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
         !MI.hasOrderedMemoryRef()) {
       bool Load = isWordStackLoad(MI);
       unsigned OffsetOperand = Load ? 1 : 0;
-      unsigned Reg = Load ? Dest : Index(MI.getOperand(1).getReg());
+      unsigned Reg = Load ? Dest : AVM::getWordIndex(MI.getOperand(1).getReg());
       const MachineOperand &Offset = MI.getOperand(OffsetOperand);
-      if (Reg != 8 && Offset.isImm() && Offset.getImm() >= 0 &&
+      if (Reg != AVM::InvalidWordIndex && Offset.isImm() && Offset.getImm() >= 0 &&
           Offset.getImm() < UINT16_MAX) {
         int64_t At = Offset.getImm();
         HandledStack = true;
@@ -834,8 +801,8 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
               unsigned Move = Reg >= 4 && I >= 4 ? AVM::MOV : AVM::MOV_RR;
               BuildMI(MBB, MI, MI.getDebugLoc(), TII.get(Move))
                   .add(MI.getOperand(0))
-                  .addReg(Words[I]);
-              ChangedReg(Words[I]);
+                  .addReg(AVM::WordRegs[I]);
+              ChangedReg(AVM::WordRegs[I]);
               // This new value is not derived from an older copy to Reg.
               CopyOrder[Reg] = 0;
               Remove = true;
@@ -877,8 +844,8 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
           llvm::none_of(MI.operands(), [](const MachineOperand &MO) {
             return MO.isRegMask();
           });
-      for (unsigned I = 0; I != 8; ++I)
-        if (UnknownClobbers || MI.modifiesRegister(Words[I], &TRI)) {
+      for (unsigned I = 0; I != AVM::NumWordRegs; ++I)
+        if (UnknownClobbers || MI.modifiesRegister(AVM::WordRegs[I], &TRI)) {
           Values[I] = Fresh();
           CopyOrder[I] = 0;
         }
@@ -914,12 +881,13 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
       continue;
     bool Barrier = MI.isBundled() || MI.hasUnmodeledSideEffects();
     unsigned D = MI.getNumOperands() && MI.getOperand(0).isReg()
-                     ? Index(MI.getOperand(0).getReg()) : 8;
-    if (!Barrier && D != 8 && MI.getNumOperands() == 2 &&
+                     ? AVM::getWordIndex(MI.getOperand(0).getReg())
+                     : AVM::InvalidWordIndex;
+    if (!Barrier && D != AVM::InvalidWordIndex && MI.getNumOperands() == 2 &&
         (MI.getOpcode() == AVM::MOV || MI.getOpcode() == AVM::MOV_RR) &&
-        !Live.contains(Words[D]) &&
+        !Live.contains(AVM::WordRegs[D]) &&
         (TracksLiveness || (Overwritten & (1u << D)))) {
-      ChangedReg(Words[D]);
+      ChangedReg(AVM::WordRegs[D]);
       ChangedReg(MI.getOperand(1).getReg());
       auto Copy = CopyNumbers.find(&MI);
       if (Copy != CopyNumbers.end())
@@ -935,11 +903,11 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
     Live.stepBackward(MI);
     if (Barrier) {
       Overwritten = 0;
-      for (MCPhysReg R : Words)
+      for (MCPhysReg R : AVM::WordRegs)
         Live.addReg(R);
     } else {
-      for (unsigned I = 0; I != 8; ++I)
-        if (MI.modifiesRegister(Words[I], &TRI))
+      for (unsigned I = 0; I != AVM::NumWordRegs; ++I)
+        if (MI.modifiesRegister(AVM::WordRegs[I], &TRI))
           Overwritten |= 1u << I;
     }
   }
@@ -961,9 +929,9 @@ static bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
       for (MachineOperand &MO : MI.operands()) {
         if (!MO.isReg() || !MO.getReg())
           continue;
-        for (unsigned I = 0; I != 8; ++I) {
+        for (unsigned I = 0; I != AVM::NumWordRegs; ++I) {
           if (!(ChangedRegisters & (1u << I)) ||
-              !TRI.regsOverlap(MO.getReg(), Words[I]))
+              !TRI.regsOverlap(MO.getReg(), AVM::WordRegs[I]))
             continue;
           if (MO.isUse())
             MO.setIsKill(false);

@@ -2,10 +2,11 @@
 #include "TargetInfo/AVMTargetInfo.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
-#include "llvm/MC/MCDisassembler/MCSymbolizer.h"
-#include "llvm/MC/MCExpr.h"
+#include "llvm/BinaryFormat/AVM.h"
 #include "llvm/MC/MCContext.h"
 #include "llvm/MC/MCDisassembler/MCDisassembler.h"
+#include "llvm/MC/MCDisassembler/MCSymbolizer.h"
+#include "llvm/MC/MCExpr.h"
 #include "llvm/MC/MCInst.h"
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/Compiler.h"
@@ -73,21 +74,19 @@ static MCSymbolizer *createAVMSymbolizer(
 }
 
 class AVMDisassembler final : public MCDisassembler {
-  static constexpr uint64_t MaxProgramAddress = 0xffffff;
-
   void addDirectControlTarget(MCInst &MI, int64_t EncodedOperand,
                               uint64_t Address, uint64_t InstructionSize,
                               uint64_t OperandSize, bool IsRelative) const {
     int64_t Target = EncodedOperand;
     if (IsRelative) {
-      if (Address > MaxProgramAddress) {
+      if (!AVM::isProgramAddress(Address)) {
         MI.addOperand(MCOperand::createImm(EncodedOperand));
         return;
       }
       Target += static_cast<int64_t>(Address) + InstructionSize;
     }
 
-    if (Target >= 0 && static_cast<uint64_t>(Target) <= MaxProgramAddress &&
+    if (AVM::isProgramAddress(Target) &&
         tryAddingSymbolicOperand(MI, Target, Address, /*IsBranch=*/true,
                                  /*Offset=*/1, OperandSize, InstructionSize))
       return;

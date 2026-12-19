@@ -2,17 +2,18 @@
 #include "AVMInstPrinter.h"
 #include "AVMMCExpr.h"
 #include "TargetInfo/AVMTargetInfo.h"
+#include "llvm/BinaryFormat/AVM.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/MC/MCAsmInfo.h"
 #include "llvm/MC/MCAsmInfoELF.h"
+#include "llvm/MC/MCDisassembler/MCRelocationInfo.h"
 #include "llvm/MC/MCDwarf.h"
 #include "llvm/MC/MCELFObjectWriter.h"
 #include "llvm/MC/MCELFStreamer.h"
+#include "llvm/MC/MCInst.h"
 #include "llvm/MC/MCInstrAnalysis.h"
 #include "llvm/MC/MCInstrInfo.h"
-#include "llvm/MC/MCInst.h"
 #include "llvm/MC/MCRegisterInfo.h"
-#include "llvm/MC/MCDisassembler/MCRelocationInfo.h"
 #include "llvm/MC/MCSubtargetInfo.h"
 #include "llvm/MC/MCValue.h"
 #include "llvm/MC/TargetRegistry.h"
@@ -117,7 +118,7 @@ public:
     CommentString = ";";
     SeparatorString = "\n";
     WeakRefDirective = "\t.weak\t";
-    CodePointerSize = 3;
+    CodePointerSize = AVM::ProgramAddressSize;
     // CFI offsets must describe the packed three-byte return address as well
     // as two-byte saved registers, so the data-alignment factor is one byte.
     CalleeSaveStackSlotSize = 1;
@@ -153,7 +154,7 @@ public:
       return !Res.getSubSym();
     }
     const int64_t Value = Res.getConstant();
-    if (Value < 0 || Value > 0xffffff)
+    if (!AVM::isProgramAddress(Value))
       return false;
     switch (Expr.getSpecifier()) {
     case AVM::VK_AVM_LO16: Res.setConstant(Value & 0xffff); break;
@@ -171,9 +172,10 @@ static MCAsmInfo *createAVMMCAsmInfo(const MCRegisterInfo &MRI, const Triple &TT
   // CALL pushes a packed three-byte return address.  CFA denotes the caller's
   // SP before that push; it is therefore SP+3 at callee entry.
   MAI->addInitialFrameState(MCCFIInstruction::cfiDefCfa(
-      nullptr, MRI.getDwarfRegNum(AVM::SP, true), 3));
+      nullptr, MRI.getDwarfRegNum(AVM::SP, true), AVM::ReturnAddressSize));
   MAI->addInitialFrameState(MCCFIInstruction::createOffset(
-      nullptr, MRI.getDwarfRegNum(AVM::PC, true), -3));
+      nullptr, MRI.getDwarfRegNum(AVM::PC, true),
+      -static_cast<int>(AVM::ReturnAddressSize)));
   return MAI;
 }
 
@@ -204,7 +206,7 @@ public:
   bool evaluateBranch(const MCInst &Inst, uint64_t Addr, uint64_t Size,
                       uint64_t &Target) const override {
     if ((!isBranch(Inst) && !isCall(Inst)) || Inst.getNumOperands() != 1 ||
-        !Inst.getOperand(0).isImm() || Addr > 0xffffff)
+        !Inst.getOperand(0).isImm() || !AVM::isProgramAddress(Addr))
       return false;
 
     int64_t Value = Inst.getOperand(0).getImm();
@@ -212,7 +214,7 @@ public:
     // Far transfers carry an absolute, packed 24-bit program address.
     if (Inst.getOpcode() != AVM::JMPF && Inst.getOpcode() != AVM::CALLF)
       Value += static_cast<int64_t>(Addr) + Size;
-    if (Value < 0 || Value > 0xffffff)
+    if (!AVM::isProgramAddress(Value))
       return false;
     Target = Value;
     return true;

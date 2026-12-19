@@ -30,6 +30,11 @@ AVMFrameLowering::AVMFrameLowering()
 
 namespace {
 
+// The CFA is the caller's SP before CALL saved the return PC.
+int64_t getCFAOffset(uint64_t FrameBytes) {
+  return static_cast<int64_t>(FrameBytes + AVM::ReturnAddressSize);
+}
+
 void emitCFI(MachineBasicBlock &MBB, MachineBasicBlock::iterator At,
              const DebugLoc &DL, const AVMInstrInfo &TII,
              const MCCFIInstruction &Instruction, MachineInstr::MIFlag Flag) {
@@ -70,7 +75,7 @@ void AVMFrameLowering::emitBodyFrameState(
   const MachineFrameInfo &MFI = MF.getFrameInfo();
   const AVMInstrInfo &TII = *MF.getSubtarget<AVMSubtarget>().getInstrInfo();
   const MCRegisterInfo *MRI = MF.getContext().getRegisterInfo();
-  int64_t CFAOffset = 3 + static_cast<int64_t>(MFI.getStackSize());
+  int64_t CFAOffset = getCFAOffset(MFI.getStackSize());
   if (hasFP(MF))
     emitCFI(MBB, MI, DebugLoc(), TII,
             MCCFIInstruction::cfiDefCfa(
@@ -82,7 +87,7 @@ void AVMFrameLowering::emitBodyFrameState(
             MachineInstr::NoFlags);
   // The prologue pushes the callee-saved registers in reverse order, so the
   // k-th push leaves its slot at CFA - (3 + 2k).
-  int64_t PushedOffset = 3;
+  int64_t PushedOffset = AVM::ReturnAddressSize;
   for (const CalleeSavedInfo &Info : llvm::reverse(MFI.getCalleeSavedInfo())) {
     PushedOffset += 2;
     emitCFI(MBB, MI, DebugLoc(), TII,
@@ -101,7 +106,8 @@ void AVMFrameLowering::emitReturnFrameState(
   const MCRegisterInfo *MRI = MF.getContext().getRegisterInfo();
   emitCFI(MBB, MI, DebugLoc(), TII,
           MCCFIInstruction::cfiDefCfa(nullptr,
-                                      MRI->getDwarfRegNum(AVM::SP, true), 3),
+                                      MRI->getDwarfRegNum(AVM::SP, true),
+                                      AVM::ReturnAddressSize),
           MachineInstr::NoFlags);
   for (const CalleeSavedInfo &Info : MFI.getCalleeSavedInfo())
     emitCFI(MBB, MI, DebugLoc(), TII,
@@ -132,7 +138,7 @@ void AVMFrameLowering::emitPrologue(MachineFunction &MF,
   const MCRegisterInfo *MRI = MF.getContext().getRegisterInfo();
 
   MachineBasicBlock::iterator MI = MBB.begin();
-  int64_t CFAOffset = 3;
+  int64_t CFAOffset = AVM::ReturnAddressSize;
   while (MI != MBB.end() && MI->getOpcode() == AVM::PUSH16 &&
          MI->getFlag(MachineInstr::FrameSetup)) {
     Register Saved = MI->getOperand(0).getReg();
@@ -191,12 +197,12 @@ void AVMFrameLowering::emitEpilogue(MachineFunction &MF,
   uint64_t CalleeSavedSize = getCalleeSavedSize(MFI);
   assert(MFI.getStackSize() >= CalleeSavedSize &&
          "invalid AVM callee-save frame size");
-  int64_t CFAOffset = 3 + static_cast<int64_t>(MFI.getStackSize());
+  int64_t CFAOffset = getCFAOffset(MFI.getStackSize());
   emitSPAdjustment(MBB, MI, DL, TII,
                    static_cast<int64_t>(MFI.getStackSize() - CalleeSavedSize),
                    MachineInstr::FrameDestroy, hasFP(MF) ? nullptr : &CFAOffset);
   if (hasFP(MF)) {
-    CFAOffset = 3 + static_cast<int64_t>(CalleeSavedSize);
+    CFAOffset = getCFAOffset(CalleeSavedSize);
     emitCFI(MBB, MI, DL, TII,
             MCCFIInstruction::cfiDefCfa(
                 nullptr, MRI->getDwarfRegNum(AVM::SP, true), CFAOffset),
@@ -270,7 +276,7 @@ MachineBasicBlock::iterator AVMFrameLowering::eliminateCallFramePseudoInstr(
     assert(MI->getOpcode() == TII.getCallFrameDestroyOpcode() &&
            "invalid AVM call-frame pseudo");
   }
-  int64_t CFAOffset = 3 + static_cast<int64_t>(MF.getFrameInfo().getStackSize());
+  int64_t CFAOffset = getCFAOffset(MF.getFrameInfo().getStackSize());
   if (Amount > 0)
     CFAOffset += Amount;
   // Without a frame pointer, the CFI row after this adjustment describes the

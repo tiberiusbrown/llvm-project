@@ -120,7 +120,7 @@ class AVMAsmParser final : public MCTargetAsmParser {
     if (Parser.parseExpression(Expr))
       return true;
     int64_t Value = 0;
-    if (Expr->evaluateAsAbsolute(Value) && (Value < 0 || Value > 0xffffff))
+    if (Expr->evaluateAsAbsolute(Value) && !AVM::isProgramAddress(Value))
       return error(ExprLoc, "program address is out of unsigned 24-bit range");
     return false;
   }
@@ -1314,7 +1314,7 @@ public:
     if (auto *Section = static_cast<MCSectionELF *>(Parser.getStreamer().getCurrentSectionOnly())) {
       if (Section->getType() == ELF::SHT_INIT_ARRAY ||
           Section->getType() == ELF::SHT_FINI_ARRAY)
-        Section->setEntrySize(3);
+        Section->setEntrySize(AVM::ProgramAddressSize);
     }
     Parser.getStreamer().emitInstruction(Inst, getSTI());
     return ParseStatus::Success;

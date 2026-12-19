@@ -1,6 +1,7 @@
 //===-- AVMTargetObjectFile.cpp - AVM ELF section lowering ---------------===//
 
 #include "AVMTargetObjectFile.h"
+#include "llvm/BinaryFormat/AVM.h"
 #include "llvm/BinaryFormat/Dwarf.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/IR/Function.h"
@@ -24,7 +25,7 @@ static MCSection *prepareStructorSection(MCSection *Section) {
   auto *ELFSection = static_cast<MCSectionELF *>(Section);
   ELFSection->setFlags((ELFSection->getFlags() & ~ELF::SHF_WRITE) |
                        ELF::SHF_AVM_PROGSPACE);
-  ELFSection->setEntrySize(3);
+  ELFSection->setEntrySize(AVM::ProgramAddressSize);
   return Section;
 }
 

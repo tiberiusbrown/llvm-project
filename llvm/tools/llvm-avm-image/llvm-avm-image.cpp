@@ -77,7 +77,6 @@ namespace {
 constexpr uint32_t HeaderSize = 0x100;
 constexpr uint32_t PageSize = 0x100;
 constexpr uint32_t MaxDataSize = 1024;
-constexpr uint32_t MaxProgramAddress = 0xffffff;
 constexpr uint32_t MaxPayloadEnd = 0xfffef8;
 constexpr uint32_t MaxFileSize = 0xffff00;
 constexpr uint32_t MaxFlashSize = 0x1000000;
@@ -260,8 +259,9 @@ static void write24(MutableArrayRef<uint8_t> Bytes, size_t Offset,
 
 static Expected<uint32_t> checkedEnd(uint64_t Address, uint64_t Size,
                                      StringRef Name) {
-  if (Address > MaxProgramAddress || Size > MaxProgramAddress + 1ULL ||
-      Address + Size > MaxProgramAddress + 1ULL)
+  if (Address > AVM::ProgramAddressMask ||
+      Size > AVM::ProgramAddressMask + 1ULL ||
+      Address + Size > AVM::ProgramAddressMask + 1ULL)
     return bad(Twine("AVM section '") + Name +
                "' exceeds the 24-bit program-space limit");
   return static_cast<uint32_t>(Address + Size);
@@ -304,7 +304,7 @@ findTrapEntry(const ELFFile<ELF32LE> &ELF,
           !(Sec.sh_flags & ELF::SHF_EXECINSTR))
         return bad(Twine("'") + TrapName +
                    "' must lie in an executable AVM program-space section");
-      if (Sym.st_value < 0x0100 || Sym.st_value > MaxProgramAddress)
+      if (Sym.st_value < 0x0100 || Sym.st_value > AVM::ProgramAddressMask)
         return bad(Twine("'") + TrapName +
                    "' must have a 24-bit address of at least 0x0100");
       if (Sym.st_value < Sec.sh_addr ||
@@ -546,7 +546,7 @@ collectFunctions(const ELFFile<ELF32LE> &ELF,
       End = Canonical[I + 1].Start;
     if (End <= C.Start)
       continue;
-    if (End > MaxProgramAddress)
+    if (End > AVM::ProgramAddressMask)
       return bad(Twine("function '") + C.Name +
                  "' ends beyond the 24-bit program address space");
     Ranges.push_back({C.Start, static_cast<uint32_t>(End), C.Name, 0});
@@ -604,7 +604,7 @@ collectLines(const ObjectFile &Obj, ArrayRef<ELF32LE::Shdr> Sections) {
           uint64_t E = std::min<uint64_t>(End, SectionEnd);
           if (S >= E)
             continue;
-          if (E > MaxProgramAddress)
+          if (E > AVM::ProgramAddressMask)
             return bad("source line range ends beyond the 24-bit program "
                        "address space");
           Ranges.push_back({static_cast<uint32_t>(S), static_cast<uint32_t>(E),
@@ -715,7 +715,7 @@ static Error buildSourceTransitions(ArrayRef<CodeRange> Lines,
     }
     appendSourceTransition(Out, {R.Start, true, It->getValue(), R.Line});
     bool GapFollows = I + 1 == Lines.size() || Lines[I + 1].Start != R.End;
-    if (GapFollows && R.End <= MaxProgramAddress)
+    if (GapFollows && R.End <= AVM::ProgramAddressMask)
       appendSourceTransition(Out, {R.End, false, It->getValue(), R.Line});
   }
   return Error::success();
@@ -1801,7 +1801,7 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
   }
   if (Error E = checkNoOverlap(Program, HeaderSize + DataSize))
     return E;
-  if (H.e_entry > MaxProgramAddress || H.e_entry < HeaderSize ||
+  if (H.e_entry > AVM::ProgramAddressMask || H.e_entry < HeaderSize ||
       !EntryIsLiveCode)
     return bad("ELF entry point is not a byte in an executable AVM program-space section");
 

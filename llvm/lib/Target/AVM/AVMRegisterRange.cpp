@@ -8,6 +8,7 @@
 #include "AVMRegisterRange.h"
 #include "AVM.h"
 #include "AVMInstrInfo.h"
+#include "AVMRegisterFacts.h"
 #include "AVMSystemServiceInfo.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
@@ -20,8 +21,6 @@
 using namespace llvm;
 
 namespace {
-constexpr MCPhysReg Words[] = {AVM::R0, AVM::R1, AVM::R2, AVM::R3,
-                               AVM::R4, AVM::R5, AVM::R6, AVM::R7};
 using Interval = AVMRegisterRange::Interval;
 
 Interval add(Interval A, Interval B) {
@@ -36,33 +35,6 @@ Interval subtract(Interval A, Interval B) {
     return {};
   return {uint16_t(A.Lo - B.Hi), uint16_t(A.Hi - B.Lo)};
 }
-
-bool byteResult(unsigned Opcode) {
-  switch (Opcode) {
-  case AVM::LD8U:
-  case AVM::F5LD8U:
-  case AVM::DPLD8U:
-  case AVM::LDM8U:
-  case AVM::LDM8U_PAGED:
-  case AVM::LDSP8U:
-  case AVM::LDSP8U_COMPACT:
-  case AVM::LDP8U:
-  case AVM::LDP8U_POST:
-  case AVM::F7LD8U_POST:
-  case AVM::GPLD8U_POST:
-  case AVM::MUL8:
-  case AVM::BOOL:
-  case AVM::CSET_EQ:
-  case AVM::CSET_NE:
-  case AVM::CSET_ULT:
-  case AVM::CSET_UGE:
-  case AVM::CSET_SLT:
-  case AVM::CSET_SGE:
-    return true;
-  default:
-    return false;
-  }
-}
 } // namespace
 
 AVMRegisterRange::State::State(unsigned Size, bool IsReachable)
@@ -71,17 +43,10 @@ AVMRegisterRange::State::State(unsigned Size, bool IsReachable)
     Equal[I] = uint64_t(1) << I;
 }
 
-unsigned AVMRegisterRange::index(Register R) const {
-  for (unsigned I = 0; I != 8; ++I)
-    if (R == Words[I])
-      return I;
-  return Size;
-}
-
 AVMRegisterRange::Interval AVMRegisterRange::get(const State &S,
-                                                 Register R) const {
-  unsigned I = index(R);
-  return S.Reachable && I < 8 ? S.Values[I] : Interval{};
+                                                Register R) const {
+  unsigned I = AVM::getWordIndex(R);
+  return S.Reachable && I < AVM::NumWordRegs ? S.Values[I] : Interval{};
 }
 
 std::optional<std::pair<int64_t, uint64_t>>
@@ -113,35 +78,38 @@ void AVMRegisterRange::step(State &S, const MachineInstr &MI) const {
     if (Op >= MI.getNumOperands() || !MI.getOperand(Op).isReg() ||
         MI.getOperand(Op).isUndef())
       return {};
-    unsigned I = index(MI.getOperand(Op).getReg());
-    return I < 8 ? Fact{S.Values[I], S.Equal[I]} : Fact{};
+    unsigned I = AVM::getWordIndex(MI.getOperand(Op).getReg());
+    return I < AVM::NumWordRegs ? Fact{S.Values[I], S.Equal[I]} : Fact{};
   };
   SmallVector<std::pair<unsigned, Fact>, 2> Results;
   unsigned Dest = MI.getNumOperands() && MI.getOperand(0).isReg()
-                      ? index(MI.getOperand(0).getReg())
-                      : Size;
-  if ((Opcode == AVM::MOV || Opcode == AVM::MOV_RR) && Dest < 8) {
+                      ? AVM::getWordIndex(MI.getOperand(0).getReg())
+                      : AVM::InvalidWordIndex;
+  if ((Opcode == AVM::MOV || Opcode == AVM::MOV_RR) && Dest < AVM::NumWordRegs) {
     Results.push_back({Dest, Source(1)});
   } else if (Opcode == AVM::MOV32 || Opcode == AVM::MOV32_F2) {
     Register D = MI.getOperand(0).getReg(), R = MI.getOperand(1).getReg();
     for (unsigned Sub : {AVM::sub_lo16, AVM::sub_hi16}) {
-      unsigned DI = index(TRI.getSubReg(D, Sub));
-      unsigned RI = index(TRI.getSubReg(R, Sub));
-      if (DI < 8)
-        Results.push_back({DI, RI < 8 && !MI.getOperand(1).isUndef()
-                                   ? Fact{S.Values[RI], S.Equal[RI]}
-                                   : Fact{}});
+      unsigned DI = AVM::getWordIndex(TRI.getSubReg(D, Sub));
+      unsigned RI = AVM::getWordIndex(TRI.getSubReg(R, Sub));
+      if (DI < AVM::NumWordRegs)
+        Results.push_back(
+            {DI, RI < AVM::NumWordRegs && !MI.getOperand(1).isUndef()
+                     ? Fact{S.Values[RI], S.Equal[RI]}
+                     : Fact{}});
     }
-  } else if (Dest < 8) {
+  } else if (Dest < AVM::NumWordRegs) {
     Fact V;
     bool Handled = true;
-    if ((Opcode == AVM::LDI8 || Opcode == AVM::COLDLDI8 ||
-         Opcode == AVM::LDI16 || Opcode == AVM::COLDLDI16) &&
-        MI.getOperand(1).isImm()) {
-      unsigned C = uint16_t(MI.getOperand(1).getImm());
-      if (Opcode == AVM::LDI8 || Opcode == AVM::COLDLDI8)
-        C &= 255;
-      V.Value = {C, C};
+    if (Opcode == AVM::LDI8 || Opcode == AVM::COLDLDI8 ||
+        Opcode == AVM::LDI16 || Opcode == AVM::COLDLDI16) {
+      if (MI.getOperand(1).isImm()) {
+        unsigned C = uint16_t(MI.getOperand(1).getImm());
+        if (Opcode == AVM::LDI8 || Opcode == AVM::COLDLDI8)
+          C &= 255;
+        V.Value = {C, C};
+      } else
+        Handled = false;
     } else if (Opcode == AVM::ZEXT8) {
       Fact Input = Source(1);
       if (Input.Value.Hi <= 255)
@@ -187,7 +155,7 @@ void AVMRegisterRange::step(State &S, const MachineInstr &MI) const {
       } else
         V.Value = {0, unsigned(maskTrailingOnes<uint16_t>(
                           Log2_32(A.Value.Hi | B.Value.Hi) + 1))};
-    } else if (byteResult(Opcode))
+    } else if (AVM::producesZeroExtendedByte(Opcode))
       V.Value = {0, 255};
     else if (Opcode == AVM::LDSP16 || Opcode == AVM::LDSP16_COMPACT) {
       if (auto Access = privateAccess(MI); Access && Access->second == 2)
@@ -218,8 +186,8 @@ void AVMRegisterRange::step(State &S, const MachineInstr &MI) const {
     Results.clear();
     Store.reset();
   }
-  for (unsigned I = 0; I != 8; ++I)
-    if (Opaque || MI.modifiesRegister(Words[I], &TRI))
+  for (unsigned I = 0; I != AVM::NumWordRegs; ++I)
+    if (Opaque || MI.modifiesRegister(AVM::WordRegs[I], &TRI))
       Killed |= uint64_t(1) << I;
   if (MI.mayStore() && Access)
     for (auto [Offset, I] : Slots)
@@ -235,7 +203,7 @@ void AVMRegisterRange::step(State &S, const MachineInstr &MI) const {
         llvm::any_of(MI.memoperands(), [](const MachineMemOperand *M) {
           return !M->getValue();
         }))))
-    for (unsigned I = 8; I != Size; ++I)
+    for (unsigned I = AVM::NumWordRegs; I != Size; ++I)
       Killed |= uint64_t(1) << I;
 
   if (MI.modifiesRegister(AVM::CC, &TRI) || Opaque || MI.isCall())
@@ -268,23 +236,23 @@ void AVMRegisterRange::step(State &S, const MachineInstr &MI) const {
     return;
   if ((Opcode == AVM::CMPIS8 || Opcode == AVM::COLDCMPIS8) &&
       MI.getOperand(1).isImm()) {
-    unsigned I = index(MI.getOperand(0).getReg());
-    if (I < 8 && !MI.getOperand(0).isUndef())
+    unsigned I = AVM::getWordIndex(MI.getOperand(0).getReg());
+    if (I < AVM::NumWordRegs && !MI.getOperand(0).isUndef())
       S.CC = {true, S.Equal[I], S.Values[I],
               uint16_t(int8_t(MI.getOperand(1).getImm()))};
   } else if (Opcode == AVM::CMP || Opcode == AVM::CMP_RR) {
-    unsigned L = index(MI.getOperand(0).getReg());
-    unsigned R = index(MI.getOperand(1).getReg());
-    if (L < 8 && R < 8 && !MI.getOperand(0).isUndef() &&
-        !MI.getOperand(1).isUndef()) {
+    unsigned L = AVM::getWordIndex(MI.getOperand(0).getReg());
+    unsigned R = AVM::getWordIndex(MI.getOperand(1).getReg());
+    if (L < AVM::NumWordRegs && R < AVM::NumWordRegs &&
+        !MI.getOperand(0).isUndef() && !MI.getOperand(1).isUndef()) {
       if (S.Values[R].Lo == S.Values[R].Hi)
         S.CC = {true, S.Equal[L], S.Values[L], S.Values[R].Lo};
       else if (S.Values[L].Lo == S.Values[L].Hi)
         S.CC = {true, S.Equal[R], S.Values[R], S.Values[L].Lo, true};
     }
   } else if (Opcode == AVM::TST16 || Opcode == AVM::TST8) {
-    unsigned I = index(MI.getOperand(0).getReg());
-    if (I < 8 && !MI.getOperand(0).isUndef() &&
+    unsigned I = AVM::getWordIndex(MI.getOperand(0).getReg());
+    if (I < AVM::NumWordRegs && !MI.getOperand(0).isUndef() &&
         (Opcode == AVM::TST16 || S.Values[I].Hi <= 255))
       S.CC = {true, S.Equal[I], S.Values[I], 0};
   }

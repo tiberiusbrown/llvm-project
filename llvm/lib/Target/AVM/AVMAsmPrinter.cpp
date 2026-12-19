@@ -100,15 +100,18 @@ class AVMAsmPrinter final : public AsmPrinter {
     }
     OutStreamer->pushSection();
     OutStreamer->switchSection(getStackCallsSection());
-    OutStreamer->emitSymbolValue(getFunctionBegin(), 3);
+    OutStreamer->emitSymbolValue(getFunctionBegin(), AVM::ProgramAddressSize);
     bool Indirect = Call.getOpcode() == AVM::CALLP ||
                     Call.getOpcode() == AVM::JMPP;
     if (Indirect)
-      OutStreamer->emitIntValue(Info->getStackGap(Targets), 3);
+      OutStreamer->emitIntValue(Info->getStackGap(Targets),
+                                AVM::ProgramAddressSize);
     else if (Call.getOperand(0).isExpr())
-      OutStreamer->emitValue(Call.getOperand(0).getExpr(), 3);
+      OutStreamer->emitValue(Call.getOperand(0).getExpr(),
+                             AVM::ProgramAddressSize);
     else
-      OutStreamer->emitIntValue(Call.getOperand(0).getImm(), 3);
+      OutStreamer->emitIntValue(Call.getOperand(0).getImm(),
+                                AVM::ProgramAddressSize);
     OutStreamer->emitIntValue(Bytes, 2);
     OutStreamer->emitIntValue((Indirect ? AVM::StackCallIndirect : 0) |
                                  (Tail ? AVM::StackCallTail : 0) | Flags, 1);
@@ -169,7 +172,7 @@ class AVMAsmPrinter final : public AsmPrinter {
     Type *Ty = C->getType();
     if (const auto *CE = dyn_cast<ConstantExpr>(C);
         CE && CE->getOpcode() == Instruction::PtrToInt &&
-        Ty->isIntegerTy(24) &&
+        Ty->isIntegerTy(AVM::ProgramAddressBits) &&
         CE->getOperand(0)->getType()->isPointerTy() &&
         CE->getOperand(0)->getType()->getPointerAddressSpace() == 1) {
       // Member-function pointers store a program address in an i24 field.
@@ -179,7 +182,7 @@ class AVMAsmPrinter final : public AsmPrinter {
     if (const auto *PtrTy = dyn_cast<PointerType>(Ty);
         PtrTy && PtrTy->getAddressSpace() == 1) {
       if (isa<ConstantPointerNull, UndefValue>(C)) {
-        OutStreamer->emitIntValue(0, 3);
+        OutStreamer->emitIntValue(0, AVM::ProgramAddressSize);
         return;
       }
       if (const auto *CE = dyn_cast<ConstantExpr>(C)) {
@@ -193,7 +196,9 @@ class AVMAsmPrinter final : public AsmPrinter {
         if (CE->getOpcode() == Instruction::IntToPtr)
           if (const auto *CI = dyn_cast<ConstantInt>(CE->getOperand(0))) {
             // Offset components use the low 24 bits in two's-complement form.
-            OutStreamer->emitIntValue(CI->getZExtValue() & 0xffffff, 3);
+            OutStreamer->emitIntValue(CI->getZExtValue() &
+                                          AVM::ProgramAddressMask,
+                                      AVM::ProgramAddressSize);
             return;
           }
       }
@@ -278,10 +283,10 @@ public:
       return;
     OutStreamer->pushSection();
     OutStreamer->switchSection(getStackCallsSection(".avm.eh_calls"));
-    OutStreamer->emitSymbolValue(getFunctionBegin(), 3);
+    OutStreamer->emitSymbolValue(getFunctionBegin(), AVM::ProgramAddressSize);
     OutStreamer->emitIntValue(EHCalls.size(), 2);
     for (const EHCall &C : EHCalls) {
-      OutStreamer->emitSymbolValue(C.ReturnLabel, 3);
+      OutStreamer->emitSymbolValue(C.ReturnLabel, AVM::ProgramAddressSize);
       OutStreamer->emitIntValue(C.Bytes, 2);
     }
     OutStreamer->popSection();
@@ -315,11 +320,13 @@ public:
             MF->getFunction().getMetadata("avm.stack.registrations")) {
       OutStreamer->switchSection(getStackCallsSection(".avm.stackdtors"));
       auto record = [&](const Function *Target, unsigned Kind) {
-        OutStreamer->emitSymbolValue(getFunctionBegin(), 3);
+        OutStreamer->emitSymbolValue(getFunctionBegin(),
+                                     AVM::ProgramAddressSize);
         if (Target)
-          OutStreamer->emitSymbolValue(getSymbol(Target), 3);
+          OutStreamer->emitSymbolValue(getSymbol(Target),
+                                       AVM::ProgramAddressSize);
         else
-          OutStreamer->emitIntValue(0, 3);
+          OutStreamer->emitIntValue(0, AVM::ProgramAddressSize);
         OutStreamer->emitIntValue(Kind, 1);
       };
       for (const MDOperand &Op : Registrations->operands()) {
@@ -337,12 +344,12 @@ public:
       // finalized fixed part is nevertheless a valid provable lower bound.
       OutStreamer->switchSection(
           getObjFileLowering().getStackSizesSection(*MF->getSection()));
-      OutStreamer->emitSymbolValue(getFunctionBegin(), 3);
+      OutStreamer->emitSymbolValue(getFunctionBegin(), AVM::ProgramAddressSize);
       OutStreamer->emitULEB128IntValue(Frame.getStackSize());
     }
     OutStreamer->switchSection(getStackCallsSection());
-    OutStreamer->emitSymbolValue(getFunctionBegin(), 3);
-    OutStreamer->emitIntValue(0, 3);
+    OutStreamer->emitSymbolValue(getFunctionBegin(), AVM::ProgramAddressSize);
+    OutStreamer->emitIntValue(0, AVM::ProgramAddressSize);
     OutStreamer->emitIntValue(0, 2);
     unsigned Flags = AVM::StackCallFunction;
     if (Frame.hasVarSizedObjects() || HasOpaqueInlineAsm)

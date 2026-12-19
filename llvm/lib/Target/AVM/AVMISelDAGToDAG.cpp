@@ -2,6 +2,7 @@
 
 #include "AVM.h"
 #include "AVMCostModel.h"
+#include "AVMSelectionDAGInfo.h"
 #include "AVMSystemServiceInfo.h"
 #include "AVMTargetMachine.h"
 #include "llvm/ADT/SmallPtrSet.h"
@@ -354,32 +355,6 @@ private:
       CurDAG->RemoveDeadNodes();
   }
 
-  static SDValue stripProgramPointerNormalization(SDValue Value) {
-    for (;;) {
-      if (Value.getOpcode() == AVMISD::NORMALIZE_PROGPTR) {
-        Value = Value.getOperand(0);
-        continue;
-      }
-      if (Value.getOpcode() == ISD::ZERO_EXTEND &&
-          Value.getOperand(0).getOpcode() == ISD::TRUNCATE &&
-          Value.getOperand(0).getValueType() == MVT::i24) {
-        Value = Value.getOperand(0).getOperand(0);
-        continue;
-      }
-      if (Value.getOpcode() != ISD::AND || Value.getValueType() != MVT::i32)
-        return Value;
-      SDValue Candidate = Value.getOperand(0);
-      const auto *Mask = dyn_cast<ConstantSDNode>(Value.getOperand(1));
-      if (!Mask) {
-        Mask = dyn_cast<ConstantSDNode>(Candidate);
-        Candidate = Value.getOperand(1);
-      }
-      if (!Mask || Mask->getZExtValue() != 0xffffff)
-        return Value;
-      Value = Candidate;
-    }
-  }
-
   SDValue normalizeProgramServicePointer(SDValue Value, const SDLoc &DL) {
     Value = stripProgramPointerNormalization(Value);
     return SDValue(
@@ -718,7 +693,8 @@ private:
     case ISD::AND: {
       SDValue Value = Node->getOperand(0);
       const auto *Mask = dyn_cast<ConstantSDNode>(Node->getOperand(1));
-      if (Mask && Mask->getZExtValue() == 0xffffff && isProgramPointer(Value)) {
+      if (Mask && Mask->getZExtValue() == AVM::ProgramAddressMask &&
+          isProgramPointer(Value)) {
         // Program-address arithmetic uses an ordinary 32-bit addition. A
         // remaining mask may have a user which observes the high byte.
         if (isCanonicalProgramPointer(Value)) {
