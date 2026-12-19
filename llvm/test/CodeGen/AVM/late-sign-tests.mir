@@ -1,0 +1,193 @@
+# RUN: llc -mtriple=avm -O2 -run-pass=avm-late-peephole,dead-mi-elimination \
+# RUN:   -verify-machineinstrs %s -o - | FileCheck %s
+
+--- |
+  target triple = "avm"
+  define void @narrow_upper_sign_test() { ret void }
+  define void @narrow_lower_sign_test() { ret void }
+  define void @keep_equality_reader() { ret void }
+  define void @keep_zero_on_left() { ret void }
+  define void @keep_overwritten_zero_word() { ret void }
+  define void @keep_overwritten_zero_pair() { ret void }
+  define void @keep_opaque_zero_definition() { ret void }
+  define void @keep_opaque_flags_reader() { ret void }
+  define void @keep_successor_equality_reader() { ret void }
+...
+---
+name: narrow_upper_sign_test
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $r4r5, $sp
+    ; CHECK-LABEL: name: narrow_upper_sign_test
+    ; CHECK-NOT: SUB_RR
+    ; CHECK: $r6 = LDSP16_COMPACT 6, implicit $sp
+    ; CHECK-NEXT: CMPIS8 killed $r5, 0, implicit-def $cc
+    ; CHECK-NEXT: $r5 = LDI8 9
+    ; CHECK-NEXT: $r4 = CSET_SGE implicit $cc
+    ; CHECK-NEXT: RELAX_BR_SLT %bb.2, implicit killed $cc
+    $r0 = SUB_RR undef $r0, undef $r0
+    $r6 = LDSP16_COMPACT 6, implicit $sp
+    $r1 = SUB_RR undef $r1, undef $r1
+    CMP32 killed $r4r5, killed $r0r1, implicit-def $cc
+    $r5 = LDI8 9
+    $r4 = CSET_SGE implicit $cc
+    RELAX_BR_SLT %bb.2, implicit killed $cc
+    RELAX_JMP %bb.1
+
+  bb.1:
+    liveins: $r4, $r5, $r6
+    RET implicit-def dead $sp, implicit $sp, implicit $r4, implicit $r5, implicit $r6
+
+  bb.2:
+    liveins: $r4, $r5, $r6
+    RET implicit-def dead $sp, implicit $sp, implicit $r4, implicit $r5, implicit $r6
+...
+---
+name: narrow_lower_sign_test
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r0r1, $r6, $r7
+    ; CHECK-LABEL: name: narrow_lower_sign_test
+    ; CHECK: $r4 = LDI8 0
+    ; CHECK-NEXT: $r5 = LDI16 0
+    ; CHECK-NEXT: TST16 $r1, implicit-def $cc
+    ; CHECK-NEXT: $r6 = CMOV_SGE $r6, $r7, implicit $cc
+    ; CHECK-NEXT: TST16 $r6, implicit-def $cc
+    ; CHECK-NEXT: $r7 = CSET_EQ implicit $cc
+    ; CHECK-NEXT: RET {{.*}}implicit $r4r5, implicit $r7
+    $r4 = LDI8 0
+    $r5 = LDI16 0
+    CMP32 $r0r1, $r4r5, implicit-def $cc
+    $r6 = CMOV_SGE $r6, $r7, implicit $cc
+    TST16 $r6, implicit-def $cc
+    $r7 = CSET_EQ implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r4r5, implicit $r7
+...
+---
+name: keep_equality_reader
+tracksRegLiveness: true
+body: |
+  bb.0:
+    ; The high words are equal while the full pairs differ.
+    ; CHECK-LABEL: name: keep_equality_reader
+    ; CHECK: CMP32 $r4r5, $r0r1, implicit-def $cc
+    ; CHECK-NEXT: $r6 = CSET_SGE implicit $cc
+    ; CHECK-NEXT: $r7 = CSET_EQ implicit $cc
+    $r4 = LDI8 1
+    $r5 = XOR undef $r5, undef $r5
+    $r0 = SUB_RR undef $r0, undef $r0
+    $r1 = SUB_RR undef $r1, undef $r1
+    CMP32 $r4r5, $r0r1, implicit-def $cc
+    $r6 = CSET_SGE implicit $cc
+    $r7 = CSET_EQ implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r6, implicit $r7
+...
+---
+name: keep_zero_on_left
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r4r5
+    ; CHECK-LABEL: name: keep_zero_on_left
+    ; CHECK: CMP32 $r0r1, $r4r5, implicit-def $cc
+    $r0 = SUB_RR undef $r0, undef $r0
+    $r1 = SUB_RR undef $r1, undef $r1
+    CMP32 $r0r1, $r4r5, implicit-def $cc
+    $r7 = CSET_SLT implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r7
+...
+---
+name: keep_overwritten_zero_word
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r4r5
+    ; CHECK-LABEL: name: keep_overwritten_zero_word
+    ; CHECK: CMP32 $r4r5, $r0r1, implicit-def $cc
+    $r0 = SUB_RR undef $r0, undef $r0
+    $r1 = SUB_RR undef $r1, undef $r1
+    $r0 = COLDLDI8 1
+    CMP32 $r4r5, $r0r1, implicit-def $cc
+    $r7 = CSET_SLT implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r7
+...
+---
+name: keep_overwritten_zero_pair
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r4r5, $r6r7
+    ; CHECK-LABEL: name: keep_overwritten_zero_pair
+    ; CHECK: CMP32 $r4r5, $r0r1, implicit-def $cc
+    $r0 = SUB_RR undef $r0, undef $r0
+    $r1 = SUB_RR undef $r1, undef $r1
+    $r0r1 = MOV32_F2 $r6r7
+    CMP32 $r4r5, $r0r1, implicit-def $cc
+    $r7 = CSET_SLT implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r7
+...
+---
+name: keep_opaque_zero_definition
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r4r5
+    ; CHECK-LABEL: name: keep_opaque_zero_definition
+    ; CHECK: INLINEASM
+    ; CHECK-NEXT: CMP32 $r4r5, $r0r1, implicit-def $cc
+    $r0 = SUB_RR undef $r0, undef $r0
+    $r1 = SUB_RR undef $r1, undef $r1
+    INLINEASM &"", 1
+    CMP32 $r4r5, $r0r1, implicit-def $cc
+    $r7 = CSET_SGE implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r7
+...
+---
+name: keep_opaque_flags_reader
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r4r5
+    ; CHECK-LABEL: name: keep_opaque_flags_reader
+    ; CHECK: CMP32 $r4r5, $r0r1, implicit-def $cc
+    ; CHECK-NEXT: $r7 = CSET_SGE implicit $cc
+    ; CHECK-NEXT: INLINEASM
+    $r0 = SUB_RR undef $r0, undef $r0
+    $r1 = SUB_RR undef $r1, undef $r1
+    CMP32 $r4r5, $r0r1, implicit-def $cc
+    $r7 = CSET_SGE implicit $cc
+    INLINEASM &"", 1
+    RET implicit-def dead $sp, implicit $sp, implicit $r7
+...
+---
+name: keep_successor_equality_reader
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $r4r5
+    ; CC is reserved and its use in bb.3 needs no live-in list entry.
+    ; CHECK-LABEL: name: keep_successor_equality_reader
+    ; CHECK: CMP32 $r4r5, $r0r1, implicit-def $cc
+    ; CHECK-NEXT: RELAX_BR_SLT %bb.2, implicit $cc
+    $r0 = SUB_RR undef $r0, undef $r0
+    $r1 = SUB_RR undef $r1, undef $r1
+    CMP32 $r4r5, $r0r1, implicit-def $cc
+    RELAX_BR_SLT %bb.2, implicit $cc
+    RELAX_JMP %bb.1
+
+  bb.1:
+    successors: %bb.3
+    RELAX_JMP %bb.3
+
+  bb.2:
+    RET implicit-def dead $sp, implicit $sp
+
+  bb.3:
+    ; CHECK: $r7 = CSET_NE implicit $cc
+    $r7 = CSET_NE implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r7
+...

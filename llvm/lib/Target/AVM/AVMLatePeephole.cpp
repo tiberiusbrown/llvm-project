@@ -493,10 +493,6 @@ materializeBitwiseConstantsInUpperRegisters(MachineBasicBlock &MBB,
   return Changed;
 }
 
-static bool isWordCompare(const MachineInstr &MI) {
-  return MI.getOpcode() == AVM::CMP || MI.getOpcode() == AVM::CMP_RR;
-}
-
 // A proven redundant normalization can leave a copy used only by a compare.
 // Forward that use after allocation, accounting for a slower compare when its
 // donor is a lower register. No register assignment or spill decision changes.
@@ -653,62 +649,6 @@ static bool reuseBooleanCompareFlags(MachineBasicBlock &MBB,
   return Changed;
 }
 
-static unsigned reversedCompareCMov(unsigned Opcode) {
-  const AVM::ConditionOpcodes *Condition =
-      AVM::findCondition(Opcode, &AVM::ConditionOpcodes::CMov);
-  if (!Condition)
-    return 0;
-  if (Condition->Code == AVMCC::EQ || Condition->Code == AVMCC::NE)
-    return Opcode;
-  return AVM::Conditions[AVMCC::inverse(Condition->Code)].CMov;
-}
-
-static bool reuseReversedCompare(MachineBasicBlock &MBB,
-                                 const AVMInstrInfo &TII) {
-  const AVMRegisterInfo &TRI = TII.getRegisterInfo();
-  MachineInstr *Previous = nullptr;
-  Register LHS, RHS;
-  bool Changed = false;
-
-  for (auto It = MBB.begin(); It != MBB.end();) {
-    auto Current = It++;
-    MachineInstr &MI = *Current;
-    if (MI.isDebugInstr() || MI.isMetaInstruction())
-      continue;
-    if (isWordCompare(MI)) {
-      Register NewLHS = MI.getOperand(0).getReg();
-      Register NewRHS = MI.getOperand(1).getReg();
-      if (Previous && Previous->getOpcode() == MI.getOpcode() &&
-          NewLHS == RHS && NewRHS == LHS) {
-        auto Next = It;
-        while (Next != MBB.end() && Next->isDebugInstr())
-          ++Next;
-        if (Next != MBB.end()) {
-          unsigned Inverse = reversedCompareCMov(Next->getOpcode());
-          if (Inverse && (Inverse == Next->getOpcode() ||
-                          (Next->getOperand(0).getReg() == LHS &&
-                           Next->getOperand(2).getReg() == RHS))) {
-            Next->setDesc(TII.get(Inverse));
-            MBB.erase(Current);
-            Changed = true;
-            continue;
-          }
-        }
-      }
-      Previous = &MI;
-      LHS = NewLHS;
-      RHS = NewRHS;
-      continue;
-    }
-    if (Previous &&
-        (MI.modifiesRegister(AVM::CC, &TRI) || MI.modifiesRegister(LHS, &TRI) ||
-         MI.modifiesRegister(RHS, &TRI) || MI.isCall() ||
-         MI.hasUnmodeledSideEffects()))
-      Previous = nullptr;
-  }
-  return Changed;
-}
-
 // A mask built from bit 1 as (x << 14) >>s 15 selects either all of x or
 // zero. Testing bit 1 and using a conditional move is cheaper than the two
 // long immediate shifts, provided that the new test cannot change live CC.
@@ -811,7 +751,6 @@ public:
       Changed |= materializePairConstantsInUpperRegisters(MBB, TII);
       Changed |= combineColdLeftShifts(MBB, TII);
       Changed |= removeRedundantStackReloads(MBB, TII.getRegisterInfo());
-      Changed |= reuseReversedCompare(MBB, TII);
       if (!MF.getFunction().hasOptSize())
         Changed |= selectByBitOne(MBB, TII);
       Changed |= reuseBooleanCompareFlags(MBB, TII);
@@ -835,6 +774,10 @@ public:
     }
     // The range analysis is valid only for the original CFG.
     Changed |= optimizeReturnSelect(MF, TII);
+
+    // No later peephole may change a live range or split a control-flow edge
+    // after comparison flags have been shared across blocks.
+    Changed |= AVM::optimizeLateComparisons(MF, TII);
     return Changed;
   }
 };

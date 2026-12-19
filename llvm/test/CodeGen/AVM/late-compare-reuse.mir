@@ -1,0 +1,278 @@
+# RUN: llc -mtriple=avm -O2 -run-pass=avm-late-peephole \
+# RUN:   -verify-machineinstrs %s -o - | FileCheck %s
+
+--- |
+  target triple = "avm"
+  declare void @callee()
+  define void @reuse_compare_after_store() { ret void }
+  define void @reuse_pair_across_branch() { ret void }
+  define void @reuse_immediate_across_store() { ret void }
+  define void @reuse_reversed_equality_readers() { ret void }
+  define void @reuse_reversed_across_branch() { ret void }
+  define void @reuse_reversed_before_flag_free_loop() { ret void }
+  define void @keep_compare_after_low_word_write() { ret void }
+  define void @keep_compare_at_join() { ret void }
+  define void @keep_compare_across_call_and_asm() { ret void }
+  define void @keep_reversed_for_ordered_reader() { ret void }
+  define void @keep_reversed_for_successor_reader() { ret void }
+...
+---
+name: reuse_compare_after_store
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r4, $r5
+    ; CHECK-LABEL: name: reuse_compare_after_store
+    ; CHECK: CMP $r4, $r5, implicit-def $cc
+    ; CHECK-NEXT: STSP16_COMPACT 0, $r5, implicit $sp
+    ; CHECK-NEXT: $r6 = CSET_ULT implicit killed $cc
+    CMP $r4, $r5, implicit-def dead $cc
+    STSP16_COMPACT 0, $r5, implicit $sp
+    CMP_RR $r4, $r5, implicit-def $cc
+    $r6 = CSET_ULT implicit killed $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r6
+...
+---
+name: reuse_pair_across_branch
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $r2r3, $r4r5
+    ; CHECK-LABEL: name: reuse_pair_across_branch
+    ; CHECK: CMP32 $r4r5, $r2r3, implicit-def $cc
+    ; CHECK-NEXT: RELAX_BR_UGE %bb.2, implicit $cc
+    CMP32 $r4r5, $r2r3, implicit-def $cc
+    RELAX_BR_UGE %bb.2, implicit killed $cc
+
+  bb.1:
+    RET implicit-def dead $sp, implicit $sp
+
+  bb.2:
+    liveins: $r2r3, $r4r5
+    ; CHECK: bb.2:
+    ; CHECK-NEXT: liveins: {{.*}}$cc
+    ; CHECK-NOT: CMP32
+    ; CHECK: $r6 = CSET_NE implicit $cc
+    ; CHECK-NEXT: $r7 = CSET_SLT implicit killed $cc
+    CMP32 $r4r5, $r2r3, implicit-def $cc
+    $r6 = CSET_NE implicit $cc
+    $r7 = CSET_SLT implicit killed $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r6, implicit $r7
+...
+---
+name: reuse_immediate_across_store
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $r4, $r5
+    ; CHECK-LABEL: name: reuse_immediate_across_store
+    ; CHECK: CMPIS8 $r4, 2, implicit-def $cc
+    ; CHECK-NEXT: RELAX_BR_SGE %bb.2, implicit $cc
+    CMPIS8 $r4, 2, implicit-def $cc
+    RELAX_BR_SGE %bb.2, implicit killed $cc
+
+  bb.1:
+    RET implicit-def dead $sp, implicit $sp
+
+  bb.2:
+    liveins: $r4, $r5
+    ; CHECK: bb.2:
+    ; CHECK-NEXT: liveins: {{.*}}$cc
+    ; CHECK: STSP16_COMPACT 0, $r5, implicit $sp
+    ; CHECK-NEXT: $r6 = CSET_EQ implicit killed $cc
+    ; CHECK-NEXT: CMPIS8 $r4, 3, implicit-def $cc
+    STSP16_COMPACT 0, $r5, implicit $sp
+    CMPIS8 $r4, 2, implicit-def $cc
+    $r6 = CSET_EQ implicit killed $cc
+    CMPIS8 $r4, 3, implicit-def $cc
+    $r7 = CSET_NE implicit killed $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r6, implicit $r7
+...
+---
+name: reuse_reversed_equality_readers
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r6, $r7
+    ; CHECK-LABEL: name: reuse_reversed_equality_readers
+    ; CHECK: CMP $r7, $r6, implicit-def $cc
+    ; CHECK-NEXT: $r0 = CSET_UGE implicit $cc
+    ; CHECK-NEXT: $r4 = CSET_EQ implicit $cc
+    ; CHECK-NEXT: $r5 = CSET_NE implicit killed $cc
+    CMP $r7, $r6, implicit-def $cc
+    $r0 = CSET_UGE implicit killed $cc
+    CMP $r6, $r7, implicit-def $cc
+    $r4 = CSET_EQ implicit $cc
+    $r5 = CSET_NE implicit killed $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r0, implicit $r4, implicit $r5
+...
+---
+name: reuse_reversed_across_branch
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $r2r3, $r4r5
+    ; CHECK-LABEL: name: reuse_reversed_across_branch
+    ; CHECK: CMP32 $r4r5, $r2r3, implicit-def $cc
+    ; CHECK-NEXT: RELAX_BR_UGE %bb.2, implicit $cc
+    CMP32 $r4r5, $r2r3, implicit-def $cc
+    RELAX_BR_UGE %bb.2, implicit killed $cc
+
+  bb.1:
+    RET implicit-def dead $sp, implicit $sp
+
+  bb.2:
+    successors: %bb.1, %bb.3
+    liveins: $r2r3, $r4r5
+    ; CHECK: bb.2:
+    ; CHECK: liveins: {{.*}}$cc
+    ; CHECK-NOT: CMP32
+    ; CHECK: RELAX_BR_NE %bb.1, implicit killed $cc
+    CMP32 $r2r3, $r4r5, implicit-def $cc
+    RELAX_BR_NE %bb.1, implicit killed $cc
+
+  bb.3:
+    RET implicit-def dead $sp, implicit $sp
+...
+---
+name: reuse_reversed_before_flag_free_loop
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1
+    liveins: $r4, $r5
+    ; CHECK-LABEL: name: reuse_reversed_before_flag_free_loop
+    ; CHECK: CMP $r4, $r5, implicit-def $cc
+    ; CHECK-NEXT: $r6 = CSET_EQ implicit $cc
+    ; CHECK-NEXT: RELAX_JMP %bb.1
+    CMP $r4, $r5, implicit-def dead $cc
+    CMP $r5, $r4, implicit-def $cc
+    $r6 = CSET_EQ implicit $cc
+    RELAX_JMP %bb.1
+
+  bb.1:
+    successors: %bb.1
+    liveins: $r6
+    STSP16_COMPACT 0, $r6, implicit $sp
+    RELAX_JMP %bb.1
+...
+---
+name: keep_compare_after_low_word_write
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1
+    liveins: $r2r3, $r4r5
+    ; CHECK-LABEL: name: keep_compare_after_low_word_write
+    ; CHECK: CMP32 $r4r5, $r2r3, implicit-def $cc
+    ; CHECK-NEXT: $r4 = LDI8 7
+    CMP32 $r4r5, $r2r3, implicit-def $cc
+    $r4 = LDI8 7
+    $r6 = CSET_EQ implicit $cc
+    RELAX_JMP %bb.1
+
+  bb.1:
+    liveins: $r2r3, $r4r5, $r6
+    ; CHECK: bb.1:
+    ; CHECK: CMP32 $r4r5, $r2r3, implicit-def $cc
+    ; CHECK-NEXT: $r7 = CSET_EQ implicit $cc
+    CMP32 $r4r5, $r2r3, implicit-def $cc
+    $r7 = CSET_EQ implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r6, implicit $r7
+...
+---
+name: keep_compare_at_join
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $r2r3, $r4r5
+    ; CHECK-LABEL: name: keep_compare_at_join
+    ; CHECK: CMP32 $r4r5, $r2r3, implicit-def $cc
+    ; CHECK-NEXT: RELAX_BR_UGE %bb.2, implicit killed $cc
+    CMP32 $r4r5, $r2r3, implicit-def $cc
+    RELAX_BR_UGE %bb.2, implicit killed $cc
+
+  bb.1:
+    successors: %bb.2
+    liveins: $r2r3, $r4r5
+    TST16 $r4, implicit-def $cc
+    RELAX_JMP %bb.2
+
+  bb.2:
+    liveins: $r2r3, $r4r5
+    ; CHECK: bb.2:
+    ; CHECK: CMP32 $r4r5, $r2r3, implicit-def $cc
+    ; CHECK-NEXT: $r7 = CSET_NE implicit $cc
+    CMP32 $r4r5, $r2r3, implicit-def $cc
+    $r7 = CSET_NE implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r7
+...
+---
+name: keep_compare_across_call_and_asm
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r0, $r1
+    ; CHECK-LABEL: name: keep_compare_across_call_and_asm
+    ; CHECK: CMP_RR $r0, $r1, implicit-def $cc
+    ; CHECK-NEXT: RELAX_CALL @callee
+    ; CHECK-NEXT: CMP_RR $r0, $r1, implicit-def $cc
+    ; CHECK-NEXT: INLINEASM
+    ; CHECK-NEXT: CMP_RR $r0, $r1, implicit-def $cc
+    CMP_RR $r0, $r1, implicit-def $cc
+    RELAX_CALL @callee, csr_avm_call, implicit-def $sp, implicit-def $cc, implicit $sp
+    CMP_RR $r0, $r1, implicit-def $cc
+    INLINEASM &"", 1
+    CMP_RR $r0, $r1, implicit-def $cc
+    $r7 = CSET_NE implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r7
+...
+---
+name: keep_reversed_for_ordered_reader
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r4, $r5, $r6
+    ; CHECK-LABEL: name: keep_reversed_for_ordered_reader
+    ; CHECK: CMP $r4, $r5, implicit-def $cc
+    ; CHECK-NEXT: CMP $r5, $r4, implicit-def $cc
+    ; CHECK-NEXT: $r6 = CMOV_EQ $r6, $r4, implicit $cc
+    ; CHECK-NEXT: $r7 = CSET_ULT implicit $cc
+    CMP $r4, $r5, implicit-def $cc
+    CMP $r5, $r4, implicit-def $cc
+    $r6 = CMOV_EQ $r6, $r4, implicit $cc
+    $r7 = CSET_ULT implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r6, implicit $r7
+...
+---
+name: keep_reversed_for_successor_reader
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1
+    liveins: $r4, $r5
+    ; CHECK-LABEL: name: keep_reversed_for_successor_reader
+    ; CHECK: CMP $r4, $r5, implicit-def $cc
+    ; CHECK-NEXT: CMP $r5, $r4, implicit-def $cc
+    ; CHECK-NEXT: $r6 = CSET_EQ implicit $cc
+    CMP $r4, $r5, implicit-def $cc
+    CMP $r5, $r4, implicit-def $cc
+    $r6 = CSET_EQ implicit $cc
+    RELAX_JMP %bb.1
+
+  bb.1:
+    successors: %bb.2
+    liveins: $r6
+    RELAX_JMP %bb.2
+
+  bb.2:
+    liveins: $r6
+    ; The reserved CC register can reach this reader without a live-in entry.
+    ; CHECK: $r7 = CSET_SGE implicit $cc
+    $r7 = CSET_SGE implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r6, implicit $r7
+...

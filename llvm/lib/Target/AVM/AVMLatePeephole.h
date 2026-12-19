@@ -15,6 +15,7 @@ namespace llvm {
 class AVMInstrInfo;
 class AVMRegisterRange;
 class MachineBasicBlock;
+class MachineFunction;
 
 namespace AVM {
 
@@ -29,6 +30,9 @@ inline bool isWordStackLoad(const MachineInstr &MI) {
 bool cleanRegisterAndStackValues(MachineBasicBlock &MBB,
                                  const AVMInstrInfo &TII,
                                  const AVMRegisterRange &Ranges);
+
+/// Narrow sign tests before reusing condition codes across block boundaries.
+bool optimizeLateComparisons(MachineFunction &MF, const AVMInstrInfo &TII);
 
 /// Split one select into two return paths. The caller repairs CFG liveness.
 bool branchAroundExpensiveSelect(MachineBasicBlock &MBB,

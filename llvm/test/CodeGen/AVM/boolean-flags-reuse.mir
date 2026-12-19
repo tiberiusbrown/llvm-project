@@ -609,13 +609,14 @@ body: |
     liveins: $r4, $r6, $r7
     ; CHECK-LABEL: name: stop_at_new_compare
     ; CHECK: $r4 = CMOV_ULT $r4, $r6, implicit $cc
-    ; CHECK-NEXT: CMP $r6, $r7, implicit-def $cc
+    ; CHECK-NEXT: CMP $r4, $r7, implicit-def $cc
     ; CHECK-NEXT: $r4 = CMOV_EQ $r4, $r7, implicit $cc
     CMP $r6, $r7, implicit-def $cc
     $r5 = CSET_ULT implicit $cc
     TST8 $r5, implicit-def $cc
     $r4 = CMOV_NE $r4, $r6, implicit $cc
-    CMP $r6, $r7, implicit-def $cc
+    ; Use the updated value so the second comparison is not redundant.
+    CMP $r4, $r7, implicit-def $cc
     $r4 = CMOV_EQ $r4, $r7, implicit $cc
     RET implicit $r4, implicit-def dead $sp, implicit $sp
 ...
