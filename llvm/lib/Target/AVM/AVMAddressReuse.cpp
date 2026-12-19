@@ -9,6 +9,8 @@
 #include "llvm/CodeGen/LivePhysRegs.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
+#include "llvm/CodeGen/MachineLoopInfo.h"
+#include "llvm/CodeGen/MachineRegisterInfo.h"
 #include "llvm/IR/Function.h"
 #include "llvm/InitializePasses.h"
 #include <array>
@@ -239,6 +241,91 @@ static std::optional<Address> definedAddress(const MachineInstr &MI,
                  uint16_t(Left->Offset + Right->Offset)};
 }
 
+static bool isBaseUpdate(const MachineInstr &MI, Register Base) {
+  return (MI.getOpcode() == AVM::ADDIS8 || MI.getOpcode() == AVM::COLDADDIS8) &&
+         MI.getNumOperands() == 3 && MI.getOperand(0).getReg() == Base &&
+         MI.getOperand(1).getReg() == Base && !MI.getOperand(1).isUndef() &&
+         MI.getOperand(2).isImm() && !MI.isBundled() &&
+         !MI.getFlag(MachineInstr::FrameSetup) &&
+         !MI.getFlag(MachineInstr::FrameDestroy);
+}
+
+// LSR can start a pointer at a field inside the first record. Keep the
+// original base instead if every use already has a displacement. The loop
+// increment preserves the difference between the two pointers modulo 2^16.
+static bool foldLoopBaseOffset(MachineLoop &L, const AVMRegisterInfo &TRI) {
+  MachineBasicBlock *Preheader = L.getLoopPreheader();
+  MachineBasicBlock *Latch = L.getLoopLatch();
+  if (!Preheader || !Latch || !L.isInnermost())
+    return false;
+  // Scheduling can put independent work, such as loading a loop-invariant
+  // mask, between the address calculation and the branch.
+  auto It =
+      llvm::find_if(llvm::reverse(*Preheader), [](const MachineInstr &MI) {
+        return MI.getOpcode() == AVM::ADDIS8 ||
+               MI.getOpcode() == AVM::COLDADDIS8;
+      });
+  if (It == Preheader->rend())
+    return false;
+  MachineInstr &Init = *It;
+  Register Base = Init.getOperand(0).getReg();
+  if (!isBaseUpdate(Init, Base) || Init.peekDebugInstrNum() ||
+      Preheader->getParent()->getRegInfo().isReserved(Base))
+    return false;
+  for (auto Scan = std::next(Init.getIterator());
+       Scan != Preheader->instr_end(); ++Scan)
+    if (Scan->isBundled() || Scan->isCall() || Scan->isInlineAsm() ||
+        Scan->readsRegister(Base, &TRI) || Scan->modifiesRegister(Base, &TRI))
+      return false;
+
+  int64_t Bias = Init.getOperand(2).getImm();
+  MachineInstr *Update = nullptr;
+  SmallVector<MachineOperand *, 4> Offsets;
+  for (MachineBasicBlock *Block : L.blocks()) {
+    if (Block->hasAddressTaken() || Block->isEHPad())
+      return false;
+    for (MachineBasicBlock *Succ : Block->successors())
+      if (!L.contains(Succ))
+        for (const auto &LI : Succ->liveins())
+          if (TRI.regsOverlap(LI.PhysReg, Base))
+            return false;
+
+    for (MachineInstr &MI : *Block) {
+      if (MI.isCall() || MI.isInlineAsm() || MI.isBundled())
+        return false;
+      if (MI.modifiesRegister(Base, &TRI)) {
+        if (Update || Block != Latch || !isBaseUpdate(MI, Base))
+          return false;
+        Update = &MI;
+        continue;
+      }
+      if (!MI.readsRegister(Base, &TRI))
+        continue;
+      auto Access = memoryAccess(MI.getOpcode());
+      if (!Access || !Access->Displaced || MI.getNumOperands() != 3 ||
+          MI.getOperand(Access->AddressOperand).getReg() != Base ||
+          TRI.regsOverlap(MI.getOperand(Access->ValueOperand).getReg(), Base))
+        return false;
+      MachineOperand &Offset = MI.getOperand(Access->AddressOperand + 1);
+      if (!Offset.isImm() || Offset.getImm() + Bias < -32 ||
+          Offset.getImm() + Bias > 223)
+        return false;
+      Offsets.push_back(&Offset);
+    }
+  }
+  // A numbered definition can be referenced by a DBG_INSTR_REF without
+  // an explicit register use. Its value must not change under rebasing.
+  if (!Update || Update->peekDebugInstrNum() || Offsets.empty())
+    return false;
+  for (MachineOperand *Offset : Offsets)
+    Offset->setImm(Offset->getImm() + Bias);
+  Update->clearFlag(MachineInstr::NoUWrap);
+  Update->clearFlag(MachineInstr::NoSWrap);
+  Update->clearFlag(MachineInstr::NoUSWrap);
+  Init.eraseFromParent();
+  return true;
+}
+
 class AVMAddressReuse final : public MachineFunctionPass {
 public:
   static char ID;
@@ -246,6 +333,7 @@ public:
   StringRef getPassName() const override { return PASS_NAME; }
   void getAnalysisUsage(AnalysisUsage &AU) const override {
     AU.setPreservesCFG();
+    AU.addRequired<MachineLoopInfoWrapperPass>();
     MachineFunctionPass::getAnalysisUsage(AU);
   }
 
@@ -382,13 +470,18 @@ public:
       }
       Outputs[MBB] = Values;
     }
+    for (MachineLoop *L :
+         getAnalysis<MachineLoopInfoWrapperPass>().getLI().getLoopsInPreorder())
+      Changed |= foldLoopBaseOffset(*L, TRI);
     return Changed;
   }
 };
 } // namespace
 
 char AVMAddressReuse::ID = 0;
-INITIALIZE_PASS(AVMAddressReuse, DEBUG_TYPE, PASS_NAME, false, false)
+INITIALIZE_PASS_BEGIN(AVMAddressReuse, DEBUG_TYPE, PASS_NAME, false, false)
+INITIALIZE_PASS_DEPENDENCY(MachineLoopInfoWrapperPass)
+INITIALIZE_PASS_END(AVMAddressReuse, DEBUG_TYPE, PASS_NAME, false, false)
 FunctionPass *llvm::createAVMAddressReusePass() {
   return new AVMAddressReuse();
 }

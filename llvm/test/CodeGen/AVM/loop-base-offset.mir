@@ -1,0 +1,139 @@
+# RUN: llc -mtriple=avm -O2 -run-pass=avm-address-reuse \
+# RUN:   -verify-machineinstrs %s -o - | FileCheck %s
+
+---
+name: fold_loop_base_offset
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r0, $r5
+    ; CHECK-LABEL: name: fold_loop_base_offset
+    ; CHECK: bb.0:
+    ; CHECK-NOT: ADDIS8
+    ; CHECK: bb.1:
+    ; CHECK: $r4 = DPLD8U $r0, 1 :: (volatile load (s8))
+    ; CHECK: bb.2:
+    ; CHECK: $r4 = DPLD8U $r0, 2 :: (volatile load (s8))
+    ; CHECK-NEXT: DPST8 $r0, 223, $r4 :: (volatile store (s8))
+    ; CHECK: bb.3:
+    ; CHECK: $r0 = COLDADDIS8 killed $r0, 4
+    $r0 = nuw COLDADDIS8 killed $r0, 2
+    RELAX_JMP %bb.1
+
+  bb.1:
+    liveins: $r0, $r5
+    $r4 = DPLD8U $r0, -1 :: (volatile load (s8))
+    TST8 killed $r4, implicit-def $cc
+    RELAX_BR_EQ %bb.3, implicit killed $cc
+
+  bb.2:
+    liveins: $r0, $r5
+    $r4 = DPLD8U $r0, 0 :: (volatile load (s8))
+    DPST8 $r0, 221, $r4 :: (volatile store (s8))
+    TST8 killed $r4, implicit-def $cc
+    RELAX_BR_EQ %bb.4, implicit killed $cc
+
+  bb.3:
+    liveins: $r0, $r5
+    $r0 = nuw nsw COLDADDIS8 killed $r0, 4
+    $r5 = DEC16 killed $r5
+    TST8 $r5, implicit-def $cc
+    RELAX_BR_NE %bb.1, implicit killed $cc
+
+  bb.4:
+    RET implicit-def dead $sp, implicit $sp
+...
+---
+name: keep_out_of_range
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r0
+    ; CHECK-LABEL: name: keep_out_of_range
+    ; CHECK: $r0 = COLDADDIS8 killed $r0, 2
+    ; CHECK: $r4 = DPLD8U $r0, -1
+    ; CHECK-NEXT: DPST8 $r0, 222, $r4
+    $r0 = COLDADDIS8 killed $r0, 2
+    RELAX_JMP %bb.1
+
+  bb.1:
+    liveins: $r0
+    $r4 = DPLD8U $r0, -1
+    DPST8 $r0, 222, $r4
+    $r0 = COLDADDIS8 killed $r0, 4
+    TST8 killed $r4, implicit-def $cc
+    RELAX_BR_NE %bb.1, implicit killed $cc
+
+  bb.2:
+    RET implicit-def dead $sp, implicit $sp
+...
+---
+name: keep_live_out
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r0
+    ; CHECK-LABEL: name: keep_live_out
+    ; CHECK: $r0 = COLDADDIS8 killed $r0, 2
+    ; CHECK: $r4 = DPLD8U $r0, -1
+    $r0 = COLDADDIS8 killed $r0, 2
+    RELAX_JMP %bb.1
+
+  bb.1:
+    liveins: $r0
+    $r4 = DPLD8U $r0, -1
+    $r0 = COLDADDIS8 killed $r0, 4
+    TST8 killed $r4, implicit-def $cc
+    RELAX_BR_NE %bb.1, implicit killed $cc
+
+  bb.2:
+    liveins: $r0
+    RET implicit $r0, implicit-def dead $sp, implicit $sp
+...
+---
+name: keep_store_data
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r0
+    ; CHECK-LABEL: name: keep_store_data
+    ; CHECK: $r0 = COLDADDIS8 killed $r0, 2
+    ; CHECK: $r4 = DPLD8U $r0, -1
+    ; CHECK-NEXT: DPST8 $r0, 0, $r0
+    $r0 = COLDADDIS8 killed $r0, 2
+    RELAX_JMP %bb.1
+
+  bb.1:
+    liveins: $r0
+    $r4 = DPLD8U $r0, -1
+    DPST8 $r0, 0, $r0
+    $r0 = COLDADDIS8 killed $r0, 4
+    TST8 killed $r4, implicit-def $cc
+    RELAX_BR_NE %bb.1, implicit killed $cc
+
+  bb.2:
+    RET implicit-def dead $sp, implicit $sp
+...
+---
+name: keep_numbered_update
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r0
+    ; CHECK-LABEL: name: keep_numbered_update
+    ; CHECK: $r0 = COLDADDIS8 killed $r0, 2
+    ; CHECK: $r4 = DPLD8U $r0, -1
+    ; CHECK: $r0 = COLDADDIS8 killed $r0, 4, debug-instr-number 1
+    $r0 = COLDADDIS8 killed $r0, 2
+    RELAX_JMP %bb.1
+
+  bb.1:
+    liveins: $r0
+    $r4 = DPLD8U $r0, -1
+    $r0 = COLDADDIS8 killed $r0, 4, debug-instr-number 1
+    TST8 killed $r4, implicit-def $cc
+    RELAX_BR_NE %bb.1, implicit killed $cc
+
+  bb.2:
+    RET implicit-def dead $sp, implicit $sp
+...

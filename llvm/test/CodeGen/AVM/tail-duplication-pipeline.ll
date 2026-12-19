@@ -9,6 +9,8 @@
 ; O2-NEXT: AVM measured branch polarity
 ; O2-NEXT: AVM post-RA system-service expansion
 ; O2-NEXT: AVM post-RA pseudo instruction expansion
+; O2-NEXT: MachineDominator Tree Construction
+; O2-NEXT: Machine Natural Loop Construction
 ; O2-NEXT: AVM available data-address reuse
 ; O2-NEXT: AVM late peephole
 ; O2-NEXT: AVM begin post-RA SSA scope
