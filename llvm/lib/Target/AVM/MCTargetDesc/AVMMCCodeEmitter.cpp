@@ -1,3 +1,4 @@
+#include "AVMConditionOpcodes.h"
 #include "AVMFixupKinds.h"
 #include "AVMMCExpr.h"
 #include "AVMMCTargetDesc.h"
@@ -15,6 +16,8 @@
 using namespace llvm;
 
 namespace {
+
+namespace Encoding = AVM::Encoding;
 
 class AVMMCCodeEmitter final : public MCCodeEmitter {
   MCContext &Ctx;
@@ -89,7 +92,7 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
                             : "expected compact register r4-r7");
 
     if (Cold) {
-      emit8(Out, 0xf0);
+      emit8(Out, Encoding::DataPage);
       emit8(Out, Family | *Reg);
     } else {
       emit8(Out, Family | *Reg);
@@ -131,12 +134,13 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
     emitRelaxMarker(Fixups);
     if (InverseOpcode) {
       emit8(Out, InverseOpcode);
-      emit8(Out, 4);
-      emit8(Out, 0xe2);
-      emitFarTarget(MI, Out, Fixups, 3);
+      emit8(Out, Encoding::FarSize);
+      emit8(Out, Encoding::JumpFar);
+      emitFarTarget(MI, Out, Fixups, Encoding::ShortSize + 1);
       return;
     }
-    emit8(Out, MI.getOpcode() == AVM::RELAX_CALL ? 0xe3 : 0xe2);
+    emit8(Out, MI.getOpcode() == AVM::RELAX_CALL ? Encoding::CallFar
+                                               : Encoding::JumpFar);
     emitFarTarget(MI, Out, Fixups);
   }
 
@@ -212,7 +216,7 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
       error(MI, "invalid AVM version 1 service identifier");
       return;
     }
-    emit8(Out, 0xd7);
+    emit8(Out, Encoding::System);
     emit8(Out, MI.getOperand(0).getImm());
   }
 
@@ -402,7 +406,7 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
                           : "expected pair and address operands");
       return;
     }
-    emit8(Out, 0xf0);
+    emit8(Out, Encoding::DataPage);
     emit8(Out, Secondary);
     emit8(Out, (*High * 4) << 4 | (*Low * (IsCompare ? 4 : 2)));
   }
@@ -423,7 +427,7 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
       error(MI, "invalid program-load register operands");
       return;
     }
-    emit8(Out, 0xf0);
+    emit8(Out, Encoding::DataPage);
     emit8(Out, Secondary);
     emit8(Out, (IsPair ? 4 * *Destination : 2 * *Destination) << 4 |
                    4 * *Address);
@@ -449,7 +453,7 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
       error(MI, "postincrement destination must not overlap address register");
       return;
     }
-    emit8(Out, 0xf0);
+    emit8(Out, Encoding::DataPage);
     emit8(Out, Secondary);
     emit8(Out, (*DataIndex << 5) | (unsigned(IsWord) << 4) |
                    (*AddressIndex << 1) | 1);
@@ -777,7 +781,7 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
       error(MI, "immediate is out of range");
       return;
     }
-    emit8(Out, 0xf0);
+    emit8(Out, Encoding::DataPage);
     emit8(Out, Family | *Reg);
     emit8(Out, Value);
     if (Bits == 16)
@@ -802,7 +806,7 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
       error(MI, "expected full register r0-r7 and unsigned 8-bit operand");
       return;
     }
-    emit8(Out, 0xf0);
+    emit8(Out, Encoding::DataPage);
     emit8(Out, Family | *Reg);
     emit8(Out, Value);
   }
@@ -857,8 +861,8 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
     emit8(Out, (IsStore ? 0x40 : 0) + 4 * unsigned(Offset) + *Reg);
   }
 
-  void emitF1FullReg(const MCInst &MI, SmallVectorImpl<char> &Out,
-                     unsigned SecondaryBase) const {
+  void emitFullUnary(const MCInst &MI, SmallVectorImpl<char> &Out,
+                     unsigned Prefix, unsigned SecondaryBase) const {
     if (MI.getNumOperands() != 1 || !MI.getOperand(0).isReg()) {
       error(MI, "expected one full register operand");
       return;
@@ -868,52 +872,7 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
       error(MI, "expected full register r0-r7");
       return;
     }
-    emit8(Out, 0xf1);
-    emit8(Out, SecondaryBase + *Reg);
-  }
-
-  void emitF4FullReg(const MCInst &MI, SmallVectorImpl<char> &Out,
-                     unsigned SecondaryBase) const {
-    if (MI.getNumOperands() != 1 || !MI.getOperand(0).isReg()) {
-      error(MI, "expected one full register operand");
-      return;
-    }
-    const auto Reg = stackRegIndex(MI.getOperand(0).getReg());
-    if (!Reg) {
-      error(MI, "expected full register r0-r7");
-      return;
-    }
-    emit8(Out, 0xf4);
-    emit8(Out, SecondaryBase + *Reg);
-  }
-
-  void emitF6FullReg(const MCInst &MI, SmallVectorImpl<char> &Out,
-                     unsigned SecondaryBase) const {
-    if (MI.getNumOperands() != 1 || !MI.getOperand(0).isReg()) {
-      error(MI, "expected one full register operand");
-      return;
-    }
-    const auto Reg = stackRegIndex(MI.getOperand(0).getReg());
-    if (!Reg) {
-      error(MI, "expected full register r0-r7");
-      return;
-    }
-    emit8(Out, 0xf6);
-    emit8(Out, SecondaryBase + *Reg);
-  }
-
-  void emitCSet(const MCInst &MI, SmallVectorImpl<char> &Out,
-                unsigned SecondaryBase) const {
-    if (MI.getNumOperands() != 1 || !MI.getOperand(0).isReg()) {
-      error(MI, "expected one full register operand");
-      return;
-    }
-    const auto Reg = stackRegIndex(MI.getOperand(0).getReg());
-    if (!Reg) {
-      error(MI, "expected full register r0-r7");
-      return;
-    }
-    emit8(Out, 0xf8);
+    emit8(Out, Prefix);
     emit8(Out, SecondaryBase + *Reg);
   }
 
@@ -1013,13 +972,13 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
         error(MI, "paged absolute address must be in 0x0100–0x04ff");
         return;
       }
-      emit8(Out, 0xf0);
-      emit8(Out, AVM::pagedSRAMSecondary((Family - 0x40) >> 3, *Reg,
-                                         Address.getImm()));
+      emit8(Out, Encoding::DataPage);
+      emit8(Out, AVM::pagedSRAMSecondary(Encoding::absoluteDataKind(Family),
+                                        *Reg, Address.getImm()));
       emit8(Out, Address.getImm() & 0xff);
       return;
     }
-    emit8(Out, 0xf0);
+    emit8(Out, Encoding::DataPage);
     emit8(Out, Family | *Reg);
     if (Address.isImm()) {
       if (!isUInt<16>(Address.getImm()))
@@ -1039,7 +998,51 @@ public:
                          SmallVectorImpl<MCFixup> &Fixups,
                          const MCSubtargetInfo &) const override {
     switch (MI.getOpcode()) {
-    case AVM::MOV: emitCompactMatrix(MI, Out, 0x00); return;
+#define AVM_CONDITION(Name, Inverse, Short, Long, Set, Page, Move)               \
+  case AVM::Conditions[AVMCC::Name].Branch8:                                    \
+    emitRel8(MI, Out, Fixups, Short);                                          \
+    return;                                                                   \
+  case AVM::Conditions[AVMCC::Name].Branch16:                                   \
+    emitRel16(MI, Out, Fixups, Long);                                          \
+    return;                                                                   \
+  case AVM::Conditions[AVMCC::Name].RelaxBranch:                                \
+    emitRelaxableTransfer(                                                    \
+        MI, Out, Fixups, AVMCC::Encodings[AVMCC::Inverse].Branch8);              \
+    return;                                                                   \
+  case AVM::Conditions[AVMCC::Name].CSet:                                       \
+    emitFullUnary(MI, Out, Encoding::CSetPage, Set);                            \
+    return;                                                                   \
+  case AVM::Conditions[AVMCC::Name].CMov:                                       \
+    emitConditionalMove(MI, Out, Page, Move);                                  \
+    return;
+#include "llvm/BinaryFormat/AVMConditions.def"
+
+#define AVM_FIXED_FLOAT(Opcode, Secondary)                                     \
+  case AVM::Opcode:                                                            \
+    emit8(Out, 0xff);                                                          \
+    emit8(Out, Secondary);                                                     \
+    return;
+#define AVM_PROGRAM_LOAD(Opcode, Secondary, IsPair, IsPostIncrement)            \
+  case AVM::Opcode:                                                            \
+    emitProgramLoad(MI, Out, Secondary, IsPair);                               \
+    return;
+#define AVM_ABSOLUTE_DATA(Opcode, PagedOpcode, Base, IsStore)                   \
+  case AVM::Opcode:                                                            \
+    emitAbsoluteData(MI, Out, Fixups, Base, IsStore);                           \
+    return;                                                                   \
+  case AVM::PagedOpcode:                                                       \
+    emitAbsoluteData(MI, Out, Fixups, Base, IsStore, /*IsPaged=*/true);           \
+    return;
+#define AVM_COMPACT_MATRIX(Opcode, Base)                                       \
+  case AVM::Opcode:                                                            \
+    emitCompactMatrix(MI, Out, Base);                                          \
+    return;
+#define AVM_FULL_UNARY(Opcode, Prefix, Base)                                    \
+  case AVM::Opcode:                                                            \
+    emitFullUnary(MI, Out, Prefix, Base);                                      \
+    return;
+#include "AVMOpcodeEncodings.def"
+
     case AVM::MOV32: emitMOV32(MI, Out, false); return;
     case AVM::MOV32_F2: emitMOV32(MI, Out, true); return;
     case AVM::FPOLY: {
@@ -1059,27 +1062,6 @@ public:
       }
       return;
     }
-    case AVM::FSQRT_MC: emit8(Out, 0xff); emit8(Out, 0x16); return;
-    case AVM::FTRUNC_MC: emit8(Out, 0xff); emit8(Out, 0x17); return;
-    case AVM::FFLOOR_MC: emit8(Out, 0xff); emit8(Out, 0x18); return;
-    case AVM::FCEIL_MC: emit8(Out, 0xff); emit8(Out, 0x19); return;
-    case AVM::FROUND_MC: emit8(Out, 0xff); emit8(Out, 0x1a); return;
-    case AVM::FMOD_MC: emit8(Out, 0xff); emit8(Out, 0x1b); return;
-    case AVM::FREMPIO2_MC: emit8(Out, 0xff); emit8(Out, 0x1c); return;
-    case AVM::FMA_MC: emit8(Out, 0xff); emit8(Out, 0x1d); return;
-    case AVM::FADD_MC: emit8(Out, 0xff); emit8(Out, 0x00); return;
-    case AVM::FSUB_MC: emit8(Out, 0xff); emit8(Out, 0x01); return;
-    case AVM::FMUL_MC: emit8(Out, 0xff); emit8(Out, 0x02); return;
-    case AVM::FDIV_MC: emit8(Out, 0xff); emit8(Out, 0x03); return;
-    case AVM::S16TOF_MC: emit8(Out, 0xff); emit8(Out, 0x0c); return;
-    case AVM::U16TOF_MC: emit8(Out, 0xff); emit8(Out, 0x0d); return;
-    case AVM::FTOS16_MC: emit8(Out, 0xff); emit8(Out, 0x0e); return;
-    case AVM::FTOU16_MC: emit8(Out, 0xff); emit8(Out, 0x0f); return;
-    case AVM::S32TOF_MC: emit8(Out, 0xff); emit8(Out, 0x10); return;
-    case AVM::U32TOF_MC: emit8(Out, 0xff); emit8(Out, 0x11); return;
-    case AVM::FTOS32_MC: emit8(Out, 0xff); emit8(Out, 0x12); return;
-    case AVM::FTOU32_MC: emit8(Out, 0xff); emit8(Out, 0x13); return;
-    case AVM::FCMP_MC: emit8(Out, 0xff); emit8(Out, 0x14); return;
     case AVM::FNEG: emitFFPairUnary(MI, Out, 0x04); return;
     case AVM::FABS: emitFFPairUnary(MI, Out, 0x08); return;
     case AVM::MOV_RR: emitFullMove(MI, Out); return;
@@ -1094,34 +1076,7 @@ public:
     case AVM::UREM16: emitFullDivide16(MI, Out, 0x40); return;
     case AVM::SDIV16: emitFullDivide16(MI, Out, 0x80); return;
     case AVM::SREM16: emitFullDivide16(MI, Out, 0xc0); return;
-    case AVM::ZEXT8: emitF1FullReg(MI, Out, 0x70); return;
-    case AVM::SWAP8: emitF1FullReg(MI, Out, 0x78); return;
-    case AVM::GETSP: emitF1FullReg(MI, Out, 0x80); return;
-    case AVM::SETSP: emitF1FullReg(MI, Out, 0x88); return;
-    case AVM::LSL16_1: emitF4FullReg(MI, Out, 0x80); return;
-    case AVM::LSR16_1: emitF4FullReg(MI, Out, 0x88); return;
-    case AVM::ASR16_1: emitF4FullReg(MI, Out, 0x90); return;
-    case AVM::NOT16: emitF4FullReg(MI, Out, 0x98); return;
-    case AVM::TST8: emitF4FullReg(MI, Out, 0xa0); return;
-    case AVM::INC16: emitF4FullReg(MI, Out, 0xa8); return;
-    case AVM::DEC16: emitF4FullReg(MI, Out, 0xb0); return;
-    case AVM::BSWAP16: emitF6FullReg(MI, Out, 0x20); return;
-    case AVM::TST16: emitF6FullReg(MI, Out, 0x28); return;
     case AVM::MUL8: emitF6Multiply(MI, Out); return;
-    case AVM::SEXT8: emitF6FullReg(MI, Out, 0x40); return;
-    case AVM::NEG16: emitF6FullReg(MI, Out, 0x48); return;
-    case AVM::CSET_EQ: emitCSet(MI, Out, 0x00); return;
-    case AVM::CSET_NE: emitCSet(MI, Out, 0x08); return;
-    case AVM::CSET_ULT: emitCSet(MI, Out, 0x10); return;
-    case AVM::CSET_UGE: emitCSet(MI, Out, 0x18); return;
-    case AVM::CSET_SLT: emitCSet(MI, Out, 0x20); return;
-    case AVM::CSET_SGE: emitCSet(MI, Out, 0x28); return;
-    case AVM::CMOV_EQ: emitConditionalMove(MI, Out, 0xfb, 0x00); return;
-    case AVM::CMOV_NE: emitConditionalMove(MI, Out, 0xfb, 0x40); return;
-    case AVM::CMOV_ULT: emitConditionalMove(MI, Out, 0xfc, 0x00); return;
-    case AVM::CMOV_UGE: emitConditionalMove(MI, Out, 0xfc, 0x40); return;
-    case AVM::CMOV_SLT: emitConditionalMove(MI, Out, 0xfd, 0x00); return;
-    case AVM::CMOV_SGE: emitConditionalMove(MI, Out, 0xfd, 0x40); return;
     case AVM::SHL16V: emitCompactVariableShift(MI, Out, 0x00); return;
     case AVM::LSR16V: emitCompactVariableShift(MI, Out, 0x10); return;
     case AVM::ASR16V: emitCompactVariableShift(MI, Out, 0x20); return;
@@ -1130,11 +1085,6 @@ public:
     case AVM::ASR16I: emitCompactImmediateShift(MI, Out, 0xb0); return;
     case AVM::STSP8_COMPACT: emitCompactStackStore(MI, Out); return;
     case AVM::LDSP8U_COMPACT: emitCompactStackLoad(MI, Out); return;
-    case AVM::ADD: emitCompactMatrix(MI, Out, 0x10); return;
-    case AVM::SUB: emitCompactMatrix(MI, Out, 0x20); return;
-    case AVM::CMP: emitCompactMatrix(MI, Out, 0x30); return;
-    case AVM::LD8U: emitCompactMatrix(MI, Out, 0x40); return;
-    case AVM::ST8: emitCompactMatrix(MI, Out, 0x50); return;
     case AVM::F3ST8: emitF3Store(MI, Out); return;
     case AVM::F6ST8_POST: emitF6PostStore(MI, Out); return;
     case AVM::F5LD8U: emitF5Memory(MI, Out, 0x30, false); return;
@@ -1151,11 +1101,6 @@ public:
     case AVM::MULU8W: emitF3Multiply(MI, Out, 0x10); return;
     case AVM::MULS8W: emitF3Multiply(MI, Out, 0x20); return;
     case AVM::MULSU8W: emitF3Multiply(MI, Out, 0x30); return;
-    case AVM::LD16: emitCompactMatrix(MI, Out, 0x60); return;
-    case AVM::ST16: emitCompactMatrix(MI, Out, 0x70); return;
-    case AVM::AND: emitCompactMatrix(MI, Out, 0x80); return;
-    case AVM::OR: emitCompactMatrix(MI, Out, 0x90); return;
-    case AVM::XOR: emitCompactMatrix(MI, Out, 0xa0); return;
     case AVM::PUSH16: emitStackReg(MI, Out, 0xb0); return;
     case AVM::POP16: emitStackReg(MI, Out, 0xb8); return;
     case AVM::LDI8:
@@ -1186,24 +1131,7 @@ public:
     case AVM::STSP16: emitStackU8(MI, Out, 0x38, true); return;
     case AVM::LDSP16_COMPACT: emitCompactStackWord(MI, Out, false); return;
     case AVM::STSP16_COMPACT: emitCompactStackWord(MI, Out, true); return;
-    case AVM::LDM8U: emitAbsoluteData(MI, Out, Fixups, 0x40, false); return;
-    case AVM::STM8: emitAbsoluteData(MI, Out, Fixups, 0x48, true); return;
-    case AVM::LDM16: emitAbsoluteData(MI, Out, Fixups, 0x50, false); return;
-    case AVM::STM16: emitAbsoluteData(MI, Out, Fixups, 0x58, true); return;
-    case AVM::LDM8U_PAGED: emitAbsoluteData(MI, Out, Fixups, 0x40, false, true); return;
-    case AVM::STM8_PAGED: emitAbsoluteData(MI, Out, Fixups, 0x48, true, true); return;
-    case AVM::LDM16_PAGED: emitAbsoluteData(MI, Out, Fixups, 0x50, false, true); return;
-    case AVM::STM16_PAGED: emitAbsoluteData(MI, Out, Fixups, 0x58, true, true); return;
     case AVM::PROGPTR: emitProgPtr(MI, Out, Fixups); return;
-    case AVM::LDP8U: emitProgramLoad(MI, Out, 0x60, false); return;
-    case AVM::LDP8S: emitProgramLoad(MI, Out, 0x61, false); return;
-    case AVM::LDP16: emitProgramLoad(MI, Out, 0x62, false); return;
-    case AVM::LDP24: emitProgramLoad(MI, Out, 0x63, true); return;
-    case AVM::LDP32: emitProgramLoad(MI, Out, 0x64, true); return;
-    case AVM::LDP8U_POST: emitProgramLoad(MI, Out, 0x65, false); return;
-    case AVM::LDP16_POST: emitProgramLoad(MI, Out, 0x66, false); return;
-    case AVM::LDP24_POST: emitProgramLoad(MI, Out, 0x67, true); return;
-    case AVM::LDP32_POST: emitProgramLoad(MI, Out, 0x68, true); return;
     case AVM::CMP32: emitCold32(MI, Out, 0x69, true, false); return;
     case AVM::LD32: emitCold32(MI, Out, 0x6a, false, false); return;
     case AVM::ST32: emitCold32(MI, Out, 0x6b, false, true); return;
@@ -1215,45 +1143,27 @@ public:
     case AVM::DPLD16: emitDisplacedData(MI, Out, true, false); return;
     case AVM::DPST8: emitDisplacedData(MI, Out, false, true); return;
     case AVM::DPST16: emitDisplacedData(MI, Out, true, true); return;
-    case AVM::BREQ8: emitRel8(MI, Out, Fixups, 0xd0); return;
-    case AVM::BRNE8: emitRel8(MI, Out, Fixups, 0xd1); return;
-    case AVM::BRULT8: emitRel8(MI, Out, Fixups, 0xd2); return;
-    case AVM::BRSLT8: emitRel8(MI, Out, Fixups, 0xd3); return;
-    case AVM::BRUGE8: emitRel8(MI, Out, Fixups, 0xd8); return;
-    case AVM::BRSGE8: emitRel8(MI, Out, Fixups, 0xd9); return;
-    case AVM::JMP8: emitRel8(MI, Out, Fixups, 0xd4); return;
-    case AVM::CALL8: emitRel8(MI, Out, Fixups, 0xd5); return;
-    case AVM::ADJSP: emitSigned8(MI, Out, 0xd6); return;
+    case AVM::JMP8: emitRel8(MI, Out, Fixups, Encoding::Jump8); return;
+    case AVM::CALL8: emitRel8(MI, Out, Fixups, Encoding::Call8); return;
+    case AVM::ADJSP: emitSigned8(MI, Out, Encoding::AdjustSP); return;
     case AVM::SYS: emitService(MI, Out); return;
-    case AVM::BREQ16: emitRel16(MI, Out, Fixups, 0xda); return;
-    case AVM::BRNE16: emitRel16(MI, Out, Fixups, 0xdb); return;
-    case AVM::BRULT16: emitRel16(MI, Out, Fixups, 0xdc); return;
-    case AVM::BRUGE16: emitRel16(MI, Out, Fixups, 0xdd); return;
-    case AVM::BRSLT16: emitRel16(MI, Out, Fixups, 0xde); return;
-    case AVM::BRSGE16: emitRel16(MI, Out, Fixups, 0xdf); return;
-    case AVM::JMP16: emitRel16(MI, Out, Fixups, 0xe0); return;
-    case AVM::CALL16: emitRel16(MI, Out, Fixups, 0xe1); return;
+    case AVM::JMP16: emitRel16(MI, Out, Fixups, Encoding::Jump16); return;
+    case AVM::CALL16: emitRel16(MI, Out, Fixups, Encoding::Call16); return;
     case AVM::JMPF:
-      emit8(Out, 0xe2);
+      emit8(Out, Encoding::JumpFar);
       emitFarTarget(MI, Out, Fixups);
       return;
     case AVM::CALLF:
-      emit8(Out, 0xe3);
+      emit8(Out, Encoding::CallFar);
       emitFarTarget(MI, Out, Fixups);
       return;
     case AVM::RELAX_JMP:
     case AVM::RELAX_CALL:
       emitRelaxableTransfer(MI, Out, Fixups);
       return;
-    case AVM::RELAX_BR_EQ: emitRelaxableTransfer(MI, Out, Fixups, 0xd1); return;
-    case AVM::RELAX_BR_NE: emitRelaxableTransfer(MI, Out, Fixups, 0xd0); return;
-    case AVM::RELAX_BR_ULT: emitRelaxableTransfer(MI, Out, Fixups, 0xd8); return;
-    case AVM::RELAX_BR_UGE: emitRelaxableTransfer(MI, Out, Fixups, 0xd2); return;
-    case AVM::RELAX_BR_SLT: emitRelaxableTransfer(MI, Out, Fixups, 0xd9); return;
-    case AVM::RELAX_BR_SGE: emitRelaxableTransfer(MI, Out, Fixups, 0xd3); return;
-    case AVM::JMPP: emitProgramPair(MI, Out, 0xe4); return;
-    case AVM::CALLP: emitProgramPair(MI, Out, 0xe8); return;
-    case AVM::RET: emit8(Out, 0xef); return;
+    case AVM::JMPP: emitProgramPair(MI, Out, Encoding::JumpPair); return;
+    case AVM::CALLP: emitProgramPair(MI, Out, Encoding::CallPair); return;
+    case AVM::RET: emit8(Out, Encoding::Return); return;
     default:
       error(MI, "unsupported AVM MC opcode");
       return;

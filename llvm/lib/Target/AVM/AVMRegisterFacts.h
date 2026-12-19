@@ -8,6 +8,7 @@
 #ifndef LLVM_LIB_TARGET_AVM_AVMREGISTERFACTS_H
 #define LLVM_LIB_TARGET_AVM_AVMREGISTERFACTS_H
 
+#include "MCTargetDesc/AVMConditionOpcodes.h"
 #include "MCTargetDesc/AVMMCTargetDesc.h"
 #include "llvm/CodeGen/Register.h"
 #include "llvm/MC/MCRegister.h"
@@ -46,15 +47,9 @@ constexpr bool producesZeroExtendedByte(unsigned Opcode) {
   case ZEXT8:
   case MUL8:
   case BOOL:
-  case CSET_EQ:
-  case CSET_NE:
-  case CSET_ULT:
-  case CSET_UGE:
-  case CSET_SLT:
-  case CSET_SGE:
     return true;
   default:
-    return false;
+    return findCondition(Opcode, &ConditionOpcodes::CSet) != nullptr;
   }
 }
 

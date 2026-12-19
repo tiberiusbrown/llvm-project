@@ -864,7 +864,7 @@ SDValue AVMTargetLowering::PerformDAGCombine(SDNode *N,
           Masked.hasOneUse()) {
         unsigned Predicate = Bool.getConstantOperandVal(0);
         if (CC == AVMCC::EQ)
-          Predicate ^= 1;
+          Predicate = AVMCC::inverse(Predicate);
         SmallVector<SDValue, 5> Ops(N->op_begin(), N->op_end());
         Ops[CCIndex] = DCI.DAG.getTargetConstant(Predicate, SDLoc(N), MVT::i16);
         Ops[GlueIndex] = Bool.getOperand(1);

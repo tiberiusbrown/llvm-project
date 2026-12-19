@@ -5,6 +5,7 @@
 #include "AVMInstrInfo.h"
 #include "AVMRegisterRange.h"
 #include "AVMSubtarget.h"
+#include "MCTargetDesc/AVMConditionOpcodes.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/CodeGen/LivePhysRegs.h"
@@ -13,8 +14,8 @@
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/InitializePasses.h"
+#include <initializer_list>
 #include <iterator>
-#include <optional>
 
 using namespace llvm;
 
@@ -559,20 +560,15 @@ static bool forwardCompareCopies(MachineBasicBlock &MBB,
   return Changed;
 }
 
-static std::optional<unsigned> csetCondition(unsigned Opcode) {
-  for (unsigned I = 0; I != std::size(AVM::CSetOpcodes); ++I)
-    if (Opcode == AVM::CSetOpcodes[I])
-      return I;
-  return std::nullopt;
-}
-
-static unsigned booleanFlagsConsumer(unsigned Opcode, unsigned Condition) {
-  for (const unsigned *Opcodes :
-       {AVM::CMovOpcodes, AVM::BranchOpcodes, AVM::CSetOpcodes}) {
-    if (Opcode == Opcodes[0])
-      return Opcodes[Condition ^ 1]; // Boolean == 0.
-    if (Opcode == Opcodes[1])
-      return Opcodes[Condition]; // Boolean != 0.
+static unsigned booleanFlagsConsumer(unsigned Opcode,
+                                     AVMCC::CondCode Condition) {
+  for (auto Field :
+       {&AVM::ConditionOpcodes::CMov, &AVM::ConditionOpcodes::RelaxBranch,
+        &AVM::ConditionOpcodes::CSet}) {
+    if (Opcode == AVM::Conditions[AVMCC::EQ].*Field)
+      return AVM::Conditions[AVMCC::inverse(Condition)].*Field;
+    if (Opcode == AVM::Conditions[AVMCC::NE].*Field)
+      return AVM::Conditions[Condition].*Field;
   }
   return 0;
 }
@@ -595,7 +591,7 @@ static bool reuseBooleanCompareFlags(MachineBasicBlock &MBB,
       continue;
     Register Bool = Test->getOperand(0).getReg();
     auto Set = Test;
-    std::optional<unsigned> Condition;
+    const AVM::ConditionOpcodes *Condition = nullptr;
     while (Set != MBB.begin()) {
       --Set;
       if (Set->isMetaInstruction())
@@ -605,7 +601,8 @@ static bool reuseBooleanCompareFlags(MachineBasicBlock &MBB,
         break;
       if (Set->modifiesRegister(Bool, &TRI)) {
         if (Set->getOperand(0).isReg() && Set->getOperand(0).getReg() == Bool)
-          Condition = csetCondition(Set->getOpcode());
+          Condition = AVM::findCondition(Set->getOpcode(),
+                                         &AVM::ConditionOpcodes::CSet);
         break;
       }
     }
@@ -623,7 +620,8 @@ static bool reuseBooleanCompareFlags(MachineBasicBlock &MBB,
         break;
       }
       if (End->readsRegister(AVM::CC, &TRI)) {
-        unsigned Opcode = booleanFlagsConsumer(End->getOpcode(), *Condition);
+        unsigned Opcode =
+            booleanFlagsConsumer(End->getOpcode(), Condition->Code);
         if (!Opcode) {
           Safe = false;
           break;
@@ -651,21 +649,13 @@ static bool reuseBooleanCompareFlags(MachineBasicBlock &MBB,
 }
 
 static unsigned reversedCompareCMov(unsigned Opcode) {
-  switch (Opcode) {
-  case AVM::CMOV_EQ:
-  case AVM::CMOV_NE:
-    return Opcode;
-  case AVM::CMOV_ULT:
-    return AVM::CMOV_UGE;
-  case AVM::CMOV_UGE:
-    return AVM::CMOV_ULT;
-  case AVM::CMOV_SLT:
-    return AVM::CMOV_SGE;
-  case AVM::CMOV_SGE:
-    return AVM::CMOV_SLT;
-  default:
+  const AVM::ConditionOpcodes *Condition =
+      AVM::findCondition(Opcode, &AVM::ConditionOpcodes::CMov);
+  if (!Condition)
     return 0;
-  }
+  if (Condition->Code == AVMCC::EQ || Condition->Code == AVMCC::NE)
+    return Opcode;
+  return AVM::Conditions[AVMCC::inverse(Condition->Code)].CMov;
 }
 
 static bool reuseReversedCompare(MachineBasicBlock &MBB,

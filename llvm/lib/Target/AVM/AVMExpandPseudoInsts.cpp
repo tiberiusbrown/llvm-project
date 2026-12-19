@@ -4,10 +4,12 @@
 #include "AVMCostModel.h"
 #include "AVMInstrInfo.h"
 #include "AVMSubtarget.h"
+#include "MCTargetDesc/AVMConditionOpcodes.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/IR/Function.h"
 #include "llvm/InitializePasses.h"
+#include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/MathExtras.h"
 
 using namespace llvm;
@@ -16,6 +18,13 @@ using namespace llvm;
 #define PASS_NAME "AVM post-RA pseudo instruction expansion"
 
 namespace {
+const AVM::ConditionOpcodes &
+getConditionOpcodes(int64_t Cond, [[maybe_unused]] const char *Error) {
+  if (Cond < 0 || Cond >= AVMCC::NumConditions)
+    llvm_unreachable(Error);
+  return AVM::Conditions[Cond];
+}
+
 class AVMExpandPseudo final : public MachineFunctionPass {
 public:
   static char ID;
@@ -76,60 +85,6 @@ public:
       MIB.addImm(Displacement);
       MIB.add(MI.getOperand(1)).cloneMemRefs(MI);
       MI.eraseFromParent();
-    };
-    auto GetBranchOpcode = [](int64_t Cond) {
-      switch (Cond) {
-      case AVMCC::EQ:
-        return AVM::RELAX_BR_EQ;
-      case AVMCC::NE:
-        return AVM::RELAX_BR_NE;
-      case AVMCC::ULT:
-        return AVM::RELAX_BR_ULT;
-      case AVMCC::UGE:
-        return AVM::RELAX_BR_UGE;
-      case AVMCC::SLT:
-        return AVM::RELAX_BR_SLT;
-      case AVMCC::SGE:
-        return AVM::RELAX_BR_SGE;
-      default:
-        llvm_unreachable("invalid AVM branch condition");
-      }
-    };
-    auto GetCSetOpcode = [](int64_t Cond) {
-      switch (Cond) {
-      case AVMCC::EQ:
-        return AVM::CSET_EQ;
-      case AVMCC::NE:
-        return AVM::CSET_NE;
-      case AVMCC::ULT:
-        return AVM::CSET_ULT;
-      case AVMCC::UGE:
-        return AVM::CSET_UGE;
-      case AVMCC::SLT:
-        return AVM::CSET_SLT;
-      case AVMCC::SGE:
-        return AVM::CSET_SGE;
-      default:
-        llvm_unreachable("invalid AVM CSET condition");
-      }
-    };
-    auto GetCMovOpcode = [](int64_t Cond) {
-      switch (Cond) {
-      case AVMCC::EQ:
-        return AVM::CMOV_EQ;
-      case AVMCC::NE:
-        return AVM::CMOV_NE;
-      case AVMCC::ULT:
-        return AVM::CMOV_ULT;
-      case AVMCC::UGE:
-        return AVM::CMOV_UGE;
-      case AVMCC::SLT:
-        return AVM::CMOV_SLT;
-      case AVMCC::SGE:
-        return AVM::CMOV_SGE;
-      default:
-        llvm_unreachable("invalid AVM CMOV condition");
-      }
     };
     auto PreferCompact = [&](bool CompactLegal, unsigned CompactOpcode,
                              AVM::AVMCostKind CompactCost, unsigned FullOpcode,
@@ -558,18 +513,24 @@ public:
           NewOpcode = AVM::TST16;
           break;
         case AVM::CSET_PSEUDO:
-          NewOpcode = GetCSetOpcode(MI.getOperand(1).getImm());
+          NewOpcode = getConditionOpcodes(MI.getOperand(1).getImm(),
+                                          "invalid AVM CSET condition")
+                          .CSet;
           MI.removeOperand(1);
           break;
         case AVM::BR_CC_PSEUDO:
-          NewOpcode = GetBranchOpcode(MI.getOperand(1).getImm());
+          NewOpcode = getConditionOpcodes(MI.getOperand(1).getImm(),
+                                          "invalid AVM branch condition")
+                          .RelaxBranch;
           MI.removeOperand(1);
           break;
         case AVM::JMP_PSEUDO:
           NewOpcode = AVM::RELAX_JMP;
           break;
         case AVM::CMOV16_PSEUDO: {
-          unsigned Opcode = GetCMovOpcode(MI.getOperand(3).getImm());
+          unsigned Opcode = getConditionOpcodes(MI.getOperand(3).getImm(),
+                                                "invalid AVM CMOV condition")
+                                .CMov;
           Register Dest = MI.getOperand(0).getReg();
           const MachineOperand &True = MI.getOperand(1);
           const MachineOperand &False = MI.getOperand(2);
@@ -581,7 +542,9 @@ public:
           continue;
         }
         case AVM::CMOV32_PSEUDO: {
-          unsigned Opcode = GetCMovOpcode(MI.getOperand(3).getImm());
+          unsigned Opcode = getConditionOpcodes(MI.getOperand(3).getImm(),
+                                                "invalid AVM CMOV condition")
+                                .CMov;
           const AVMRegisterInfo &TRI = TII.getRegisterInfo();
           Register Dest = MI.getOperand(0).getReg();
           Register True = MI.getOperand(1).getReg();

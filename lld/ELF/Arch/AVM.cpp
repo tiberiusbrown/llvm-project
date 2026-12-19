@@ -6,6 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "llvm/BinaryFormat/AVM.h"
 #include "InputFiles.h"
 #include "InputSection.h"
 #include "OutputSections.h"
@@ -13,7 +14,7 @@
 #include "Symbols.h"
 #include "Target.h"
 #include "llvm/ADT/DenseMap.h"
-#include "llvm/BinaryFormat/AVM.h"
+#include "llvm/BinaryFormat/AVMEncoding.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Support/Alignment.h"
 #include "llvm/Support/Endian.h"
@@ -27,6 +28,8 @@ using namespace lld;
 using namespace lld::elf;
 
 namespace {
+namespace Enc = llvm::AVM::Encoding;
+
 enum AVMRelaxKind : uint8_t {
   AVMRelaxNone,
   AVMRelaxJmp,
@@ -336,63 +339,23 @@ static AVMRelaxKind getRelaxKind(ArrayRef<uint8_t> content,
   const uint64_t offset = rel.offset;
   if (offset >= content.size())
     return AVMRelaxNone;
+  const uint8_t opcode = content[offset];
   if (rel.type == R_AVM_RELAX_DATA16) {
-    size = 4;
-    if (content[offset] == 0xf0 && offset + 1 < content.size() &&
-        content[offset + 1] >= 0x40 && content[offset + 1] <= 0x5f)
+    size = Enc::AbsoluteDataSize;
+    if (opcode == Enc::DataPage && offset + 1 < content.size() &&
+        Enc::isAbsoluteData(content[offset + 1]))
       return AVMRelaxData;
     return AVMRelaxNone;
   }
-  switch (content[offset]) {
-  case 0xe2:
-    size = 4;
-    return AVMRelaxJmp;
-  case 0xe3:
-    size = 4;
-    return AVMRelaxCall;
-  case 0xd0:
-  case 0xd1:
-  case 0xd2:
-  case 0xd3:
-  case 0xd8:
-  case 0xd9:
-    size = 6;
+  if (opcode == Enc::JumpFar || opcode == Enc::CallFar) {
+    size = Enc::FarSize;
+    return opcode == Enc::JumpFar ? AVMRelaxJmp : AVMRelaxCall;
+  }
+  if (AVMCC::decodeBranch8(opcode)) {
+    size = Enc::RelaxCondSize;
     return AVMRelaxCond;
-  default:
-    return AVMRelaxNone;
   }
-}
-
-static uint8_t directCondition(uint8_t inverse) {
-  switch (inverse) {
-  case 0xd1:
-    return 0xd0; // brne -> breq8
-  case 0xd0:
-    return 0xd1; // breq -> brne8
-  case 0xd8:
-    return 0xd2; // bruge -> brult8
-  case 0xd2:
-    return 0xd8; // brult -> bruge8
-  case 0xd9:
-    return 0xd3; // brsge -> brslt8
-  case 0xd3:
-    return 0xd9; // brslt -> brsge8
-  default:
-    llvm_unreachable("invalid AVM inverse branch");
-  }
-}
-
-static uint8_t directCondition16(uint8_t inverse) {
-  switch (directCondition(inverse)) {
-  case 0xd0: return 0xda;
-  case 0xd1: return 0xdb;
-  case 0xd2: return 0xdc;
-  case 0xd8: return 0xdd;
-  case 0xd3: return 0xde;
-  case 0xd9: return 0xdf;
-  default:
-    llvm_unreachable("invalid AVM direct branch");
-  }
+  return AVMRelaxNone;
 }
 
 uint64_t AVMRelaxation::translate(uint64_t offset, bool beforeInsertion) const {
@@ -591,9 +554,11 @@ static std::optional<AVMRelaxation> collectAVMEdits(Ctx &ctx,
       continue;
     }
 
-    const uint64_t farOffset = offset + (kind == AVMRelaxCond ? 3 : 1);
+    const uint64_t farOffset =
+        offset + (kind == AVMRelaxCond ? Enc::ShortSize : 0) + 1;
     if (kind == AVMRelaxCond &&
-        (content[offset + 1] != 4 || content[offset + 2] != 0xe2)) {
+        (content[offset + 1] != Enc::FarSize ||
+         content[offset + Enc::ShortSize] != Enc::JumpFar)) {
       Err(ctx) << sec.getLocation(offset)
                << ": malformed conditional AVM relaxation sequence";
       valid = false;
@@ -721,9 +686,12 @@ uint8_t AVMTarget::chooseForm(const InputSection &sec,
   const uint64_t targetVA =
       targetOffset ? targetSec->getVA(stateIt->second.translate(*targetOffset))
                    : target.sym->getVA(ctx, target.addend);
-  if (edit.kind == AVMRelaxData)
-    return edit.minimumSize <= 3 && llvm::AVM::isPagedSRAMAddress(targetVA) ? 3
-                                                                        : 4;
+  if (edit.kind == AVMRelaxData) {
+    if (edit.minimumSize <= Enc::PagedDataSize &&
+        llvm::AVM::isPagedSRAMAddress(targetVA))
+      return Enc::PagedDataSize;
+    return Enc::AbsoluteDataSize;
+  }
 
   auto displacement = [&](uint64_t size) {
     uint64_t dest = targetVA;
@@ -737,10 +705,12 @@ uint8_t AVMTarget::chooseForm(const InputSection &sec,
     }
     return static_cast<int64_t>(dest) - static_cast<int64_t>(address + size);
   };
-  if (edit.minimumSize <= 2 && isInt<8>(displacement(2)))
-    return 2;
-  if (edit.minimumSize <= 3 && isInt<16>(displacement(3)))
-    return 3;
+  if (edit.minimumSize <= Enc::ShortSize &&
+      isInt<8>(displacement(Enc::ShortSize)))
+    return Enc::ShortSize;
+  if (edit.minimumSize <= Enc::LongSize &&
+      isInt<16>(displacement(Enc::LongSize)))
+    return Enc::LongSize;
   return edit.originalSize;
 }
 
@@ -770,7 +740,7 @@ void AVMTarget::avoidRepeatedWidening(const InputSection &sec,
             state.predictOffset(edit.offset, i, other.previousSize) + edit.newSize;
         const uint64_t to = state.predictOffset(*offset, i, other.previousSize);
         const int64_t disp = static_cast<int64_t>(to) - static_cast<int64_t>(from);
-        if (isIntN(edit.newSize == 2 ? 8 : 16, disp)) {
+        if (isIntN(edit.newSize == Enc::ShortSize ? 8 : 16, disp)) {
           other.minimumSize = other.previousSize;
           other.nextSize = std::max(other.nextSize, other.minimumSize);
           return;
@@ -841,21 +811,25 @@ static void rewriteInstruction(uint8_t *out, const uint8_t *in,
   switch (edit.kind) {
   case AVMRelaxData: {
     const uint8_t secondary = in[1];
-    out[0] = 0xf0;
-    out[1] = llvm::AVM::pagedSRAMSecondary((secondary - 0x40) >> 3,
+    out[0] = Enc::DataPage;
+    out[1] = llvm::AVM::pagedSRAMSecondary(Enc::absoluteDataKind(secondary),
                                            secondary & 7, 0x0100);
     break;
   }
   case AVMRelaxJmp:
-    out[0] = edit.newSize == 2 ? 0xd4 : 0xe0;
+    out[0] = edit.newSize == Enc::ShortSize ? Enc::Jump8 : Enc::Jump16;
     break;
   case AVMRelaxCall:
-    out[0] = edit.newSize == 2 ? 0xd5 : 0xe1;
+    out[0] = edit.newSize == Enc::ShortSize ? Enc::Call8 : Enc::Call16;
     break;
-  case AVMRelaxCond:
-    out[0] = edit.newSize == 2 ? directCondition(in[0])
-                              : directCondition16(in[0]);
+  case AVMRelaxCond: {
+    // The maximal sequence starts with the inverse of the requested branch.
+    const auto *inverse = AVMCC::decodeBranch8(in[0]);
+    assert(inverse && "expected a validated AVM branch");
+    const auto &direct = AVMCC::Encodings[inverse->Inverse];
+    out[0] = edit.newSize == Enc::ShortSize ? direct.Branch8 : direct.Branch16;
     break;
+  }
   default:
     llvm_unreachable("invalid AVM relaxation kind");
   }
@@ -886,12 +860,13 @@ void AVMTarget::finalizeRelax(int) const {
         rewriteInstruction(p, old.data() + edit.offset, edit);
         Relocation &r = relocs[edit.targetIndex];
         if (edit.kind == AVMRelaxData) {
-          if (edit.newSize == 3) {
+          if (edit.newSize == Enc::PagedDataSize) {
             r.type = R_AVM_PAGED_SRAM;
             r.offset = edit.newOffset + 1;
           }
         } else if (edit.newSize != edit.originalSize) {
-          r.type = edit.newSize == 2 ? R_AVM_PCREL8 : R_AVM_PCREL16;
+          r.type =
+              edit.newSize == Enc::ShortSize ? R_AVM_PCREL8 : R_AVM_PCREL16;
           r.expr = R_PC;
           r.offset = edit.newOffset + 1;
         }

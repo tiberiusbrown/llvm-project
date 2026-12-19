@@ -4,6 +4,7 @@
 #define LLVM_LIB_TARGET_AVM_AVM_H
 
 #include "MCTargetDesc/AVMMCTargetDesc.h"
+#include "llvm/BinaryFormat/AVMEncoding.h"
 #include "llvm/Target/TargetMachine.h"
 
 namespace llvm {
@@ -11,10 +12,6 @@ class AVMTargetMachine;
 class FunctionPass;
 class ModulePass;
 class PassRegistry;
-
-namespace AVMCC {
-enum CondCode : unsigned { EQ, NE, ULT, UGE, SLT, SGE };
-}
 
 FunctionPass *createAVMISelDag(AVMTargetMachine &TM, CodeGenOptLevel OptLevel);
 ModulePass *createAVMStackTargetsPass();

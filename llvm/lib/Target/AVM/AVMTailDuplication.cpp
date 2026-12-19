@@ -16,6 +16,7 @@
 #include "AVMCostModel.h"
 #include "AVMInstrInfo.h"
 #include "AVMSubtarget.h"
+#include "MCTargetDesc/AVMConditionOpcodes.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
@@ -112,8 +113,6 @@ public:
   bool runOnMachineFunction(MachineFunction &MF) override;
 
 private:
-  static bool isExplicitUnconditionalBranch(const MachineInstr &MI);
-  static bool isConditionalBranch(const MachineInstr &MI);
   static bool isBranchConditionSetup(const MachineInstr &MI);
   static bool isAllowedUnmodeledPseudo(const MachineInstr &MI);
   static const char *jumpKindName(JumpKind Kind);
@@ -184,46 +183,6 @@ private:
 };
 
 } // namespace
-
-bool AVMTailDuplication::isExplicitUnconditionalBranch(const MachineInstr &MI) {
-  switch (MI.getOpcode()) {
-  case AVM::JMP_PSEUDO:
-  case AVM::RELAX_JMP:
-  case AVM::JMP8:
-  case AVM::JMP16:
-  case AVM::JMPF:
-    return true;
-  default:
-    return false;
-  }
-}
-
-bool AVMTailDuplication::isConditionalBranch(const MachineInstr &MI) {
-  switch (MI.getOpcode()) {
-  case AVM::BR_CC_PSEUDO:
-  case AVM::RELAX_BR_EQ:
-  case AVM::RELAX_BR_NE:
-  case AVM::RELAX_BR_ULT:
-  case AVM::RELAX_BR_UGE:
-  case AVM::RELAX_BR_SLT:
-  case AVM::RELAX_BR_SGE:
-  case AVM::BREQ8:
-  case AVM::BRNE8:
-  case AVM::BRULT8:
-  case AVM::BRUGE8:
-  case AVM::BRSLT8:
-  case AVM::BRSGE8:
-  case AVM::BREQ16:
-  case AVM::BRNE16:
-  case AVM::BRULT16:
-  case AVM::BRUGE16:
-  case AVM::BRSLT16:
-  case AVM::BRSGE16:
-    return true;
-  default:
-    return false;
-  }
-}
 
 bool AVMTailDuplication::isBranchConditionSetup(const MachineInstr &MI) {
   switch (MI.getOpcode()) {
@@ -441,7 +400,7 @@ std::optional<TailMetrics> AVMTailDuplication::checkTailLegality(
     Metrics.DuplicatedBytes += Bytes;
     if (MI.isBranch()) {
       Metrics.HasExplicitUnconditionalBranch |=
-          isExplicitUnconditionalBranch(MI);
+          AVM::isDirectJump(MI.getOpcode());
       continue;
     }
     // Comparisons and tests are part of the copied branch sequence.  Count
@@ -482,7 +441,7 @@ unsigned AVMTailDuplication::transferCost(
     bool HasExplicitJump = false;
     if (MachineBasicBlock::const_iterator I = Tail.getLastNonDebugInstr();
         I != Tail.end())
-      HasExplicitJump = isExplicitUnconditionalBranch(*I);
+      HasExplicitJump = AVM::isDirectJump(I->getOpcode());
     if (!HasExplicitJump && !IsDuplicated)
       return 0;
     return jumpCycles(jumpKind(BranchOffset, Offsets.adjusted(*Successor)));
@@ -536,7 +495,8 @@ bool AVMTailDuplication::branchRangeDegrades(
     if (&MBB == &Predecessor || &MBB == &Tail)
       continue;
     for (const MachineInstr &MI : MBB) {
-      if (!isConditionalBranch(MI) && !isExplicitUnconditionalBranch(MI))
+      if (!AVM::isConditionalBranch(MI.getOpcode()) &&
+          !AVM::isDirectJump(MI.getOpcode()))
         continue;
       if (MI.getNumExplicitOperands() < 1 || !MI.getOperand(0).isMBB())
         continue;
@@ -548,7 +508,7 @@ bool AVMTailDuplication::branchRangeDegrades(
           instructionOffset(MBB, MI, TII, NewOffsets.Starts.lookup(&MBB));
       uint64_t OldTarget = OldOffsets.Starts.lookup(Target);
       uint64_t NewTarget = NewOffsets.Starts.lookup(Target);
-      if (isExplicitUnconditionalBranch(MI)) {
+      if (AVM::isDirectJump(MI.getOpcode())) {
         if (Rank(jumpKind(NewSource, NewTarget, &MI)) >
             Rank(jumpKind(OldSource, OldTarget, &MI)))
           return true;
@@ -696,7 +656,8 @@ unsigned AVMTailDuplication::branchRangePenalty(
     if (&MBB == &Predecessor || &MBB == &Tail)
       continue;
     for (const MachineInstr &MI : MBB) {
-      if (!isConditionalBranch(MI) && !isExplicitUnconditionalBranch(MI))
+      if (!AVM::isConditionalBranch(MI.getOpcode()) &&
+          !AVM::isDirectJump(MI.getOpcode()))
         continue;
       if (MI.getNumExplicitOperands() < 1 || !MI.getOperand(0).isMBB())
         continue;
@@ -707,7 +668,7 @@ unsigned AVMTailDuplication::branchRangePenalty(
       uint64_t OldTarget = Offsets.Starts.lookup(Target);
       uint64_t NewTarget = Offsets.adjusted(*Target);
 
-      if (isExplicitUnconditionalBranch(MI)) {
+      if (AVM::isDirectJump(MI.getOpcode())) {
         unsigned OldCycles = jumpCycles(jumpKind(Source, OldTarget, &MI));
         unsigned NewCycles = jumpCycles(jumpKind(NewSource, NewTarget, &MI));
         if (NewCycles > OldCycles)
@@ -840,7 +801,7 @@ bool AVMTailDuplication::runOnMachineFunction(MachineFunction &MF) {
         Predecessor.hasAddressTaken() || Predecessor.isEHPad())
       continue;
     MachineBasicBlock::iterator Last = Predecessor.getLastNonDebugInstr();
-    if (Last == Predecessor.end() || !isExplicitUnconditionalBranch(*Last) ||
+    if (Last == Predecessor.end() || !AVM::isDirectJump(Last->getOpcode()) ||
         Last->getNumExplicitOperands() != 1 || !Last->getOperand(0).isMBB())
       continue;
     MachineBasicBlock *Tail = Last->getOperand(0).getMBB();
@@ -876,7 +837,7 @@ bool AVMTailDuplication::runOnMachineFunction(MachineFunction &MF) {
     // terminators.  Revalidate the cached edge before dereferencing the
     // terminator or applying profitability estimates that assume an
     // unconditional jump.
-    if (Jump == Predecessor.end() || !isExplicitUnconditionalBranch(*Jump) ||
+    if (Jump == Predecessor.end() || !AVM::isDirectJump(Jump->getOpcode()) ||
         Jump->getNumExplicitOperands() != 1 || !Jump->getOperand(0).isMBB() ||
         Jump->getOperand(0).getMBB() != &Tail) {
       debugDecision(Predecessor, Tail, EdgeProbability, nullptr, nullptr,

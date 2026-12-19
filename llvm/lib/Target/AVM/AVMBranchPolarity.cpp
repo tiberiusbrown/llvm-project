@@ -4,6 +4,7 @@
 #include "AVMCostModel.h"
 #include "AVMInstrInfo.h"
 #include "AVMSubtarget.h"
+#include "MCTargetDesc/AVMConditionOpcodes.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/CodeGen/MachineBranchProbabilityInfo.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
@@ -125,9 +126,9 @@ public:
       BlockOffsets[&MBB] = Offset;
       for (const MachineInstr &MI : MBB) {
         if (MI.getOpcode() == AVM::BR_CC_PSEUDO)
-          Offset += 6;
+          Offset += AVM::Encoding::RelaxCondSize;
         else if (MI.getOpcode() == AVM::JMP_PSEUDO)
-          Offset += 4;
+          Offset += AVM::Encoding::FarSize;
         else
           Offset += TII.getInstSizeInBytes(MI);
       }
@@ -138,12 +139,8 @@ public:
       uint64_t BranchOffset = BlockOffsets.lookup(&MBB);
       for (const MachineInstr &MI : MBB) {
         if (MI.getOpcode() == AVM::BR_CC_PSEUDO ||
-            MI.getOpcode() == AVM::RELAX_BR_EQ ||
-            MI.getOpcode() == AVM::RELAX_BR_NE ||
-            MI.getOpcode() == AVM::RELAX_BR_ULT ||
-            MI.getOpcode() == AVM::RELAX_BR_UGE ||
-            MI.getOpcode() == AVM::RELAX_BR_SLT ||
-            MI.getOpcode() == AVM::RELAX_BR_SGE)
+            AVM::findCondition(MI.getOpcode(),
+                               &AVM::ConditionOpcodes::RelaxBranch))
           break;
         BranchOffset += TII.getInstSizeInBytes(MI);
       }

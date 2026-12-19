@@ -4,9 +4,10 @@
 #include "AVM.h"
 #include "AVMCostModel.h"
 #include "AVMSubtarget.h"
+#include "MCTargetDesc/AVMConditionOpcodes.h"
 #include "llvm/ADT/STLExtras.h"
-#include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineCycleAnalysis.h"
+#include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/CodeGen/MachineLoopInfo.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
@@ -373,70 +374,19 @@ MachineInstr *AVMInstrInfo::foldMemoryOperandImpl(
 }
 
 namespace {
-bool getAVMBranchCondition(unsigned Opcode, AVMCC::CondCode &Cond) {
-  switch (Opcode) {
-  case AVM::BR_CC_PSEUDO:
-    return false;
-  case AVM::RELAX_BR_EQ:
-  case AVM::BREQ8:
-  case AVM::BREQ16:
-    Cond = AVMCC::EQ;
-    return true;
-  case AVM::RELAX_BR_NE:
-  case AVM::BRNE8:
-  case AVM::BRNE16:
-    Cond = AVMCC::NE;
-    return true;
-  case AVM::RELAX_BR_ULT:
-  case AVM::BRULT8:
-  case AVM::BRULT16:
-    Cond = AVMCC::ULT;
-    return true;
-  case AVM::RELAX_BR_UGE:
-  case AVM::BRUGE8:
-  case AVM::BRUGE16:
-    Cond = AVMCC::UGE;
-    return true;
-  case AVM::RELAX_BR_SLT:
-  case AVM::BRSLT8:
-  case AVM::BRSLT16:
-    Cond = AVMCC::SLT;
-    return true;
-  case AVM::RELAX_BR_SGE:
-  case AVM::BRSGE8:
-  case AVM::BRSGE16:
-    Cond = AVMCC::SGE;
-    return true;
-  default:
-    return false;
-  }
-}
-
-bool isAVMConditionalBranch(const MachineInstr &MI) {
+MachineOperand getConditionOperand(const MachineInstr &MI) {
   if (MI.getOpcode() == AVM::BR_CC_PSEUDO)
-    return true;
-  AVMCC::CondCode Cond;
-  return getAVMBranchCondition(MI.getOpcode(), Cond);
-}
-
-bool isAVMUnconditionalBranch(const MachineInstr &MI) {
-  switch (MI.getOpcode()) {
-  case AVM::JMP_PSEUDO:
-  case AVM::RELAX_JMP:
-  case AVM::JMP8:
-  case AVM::JMP16:
-  case AVM::JMPF:
-    return true;
-  default:
-    return false;
-  }
+    return MI.getOperand(1);
+  const auto *Entry = AVM::findBranchCondition(MI.getOpcode());
+  assert(Entry && "expected an AVM conditional branch");
+  return MachineOperand::CreateImm(Entry->Code);
 }
 
 unsigned getSemanticBranchSize(const MachineInstr &MI) {
   if (MI.getOpcode() == AVM::BR_CC_PSEUDO)
-    return 6;
+    return AVM::Encoding::RelaxCondSize;
   if (MI.getOpcode() == AVM::JMP_PSEUDO)
-    return 4;
+    return AVM::Encoding::FarSize;
   return MI.getDesc().getSize();
 }
 
@@ -472,7 +422,8 @@ bool AVMInstrInfo::analyzeBranch(MachineBasicBlock &MBB,
       continue;
     if (!MI.isTerminator())
       break;
-    if (!isAVMConditionalBranch(MI) && !isAVMUnconditionalBranch(MI))
+    if (!AVM::isConditionalBranch(MI.getOpcode()) &&
+        !AVM::isDirectJump(MI.getOpcode()))
       return true;
     Branches.push_back(&MI);
     if (Branches.size() == 2)
@@ -482,18 +433,11 @@ bool AVMInstrInfo::analyzeBranch(MachineBasicBlock &MBB,
     return false;
 
   MachineInstr *Last = Branches[0];
-  if (isAVMConditionalBranch(*Last)) {
+  if (AVM::isConditionalBranch(Last->getOpcode())) {
     if (!Last->getOperand(0).isMBB())
       return true;
     TBB = Last->getOperand(0).getMBB();
-    if (Last->getOpcode() == AVM::BR_CC_PSEUDO)
-      Cond.push_back(Last->getOperand(1));
-    else {
-      AVMCC::CondCode CC;
-      if (!getAVMBranchCondition(Last->getOpcode(), CC))
-        return true;
-      Cond.push_back(MachineOperand::CreateImm(CC));
-    }
+    Cond.push_back(getConditionOperand(*Last));
     return false;
   }
 
@@ -505,18 +449,12 @@ bool AVMInstrInfo::analyzeBranch(MachineBasicBlock &MBB,
   }
 
   MachineInstr *First = Branches[1];
-  if (!isAVMConditionalBranch(*First) || !First->getOperand(0).isMBB())
+  if (!AVM::isConditionalBranch(First->getOpcode()) ||
+      !First->getOperand(0).isMBB())
     return true;
   TBB = First->getOperand(0).getMBB();
   FBB = Last->getOperand(0).getMBB();
-  if (First->getOpcode() == AVM::BR_CC_PSEUDO)
-    Cond.push_back(First->getOperand(1));
-  else {
-    AVMCC::CondCode CC;
-    if (!getAVMBranchCondition(First->getOpcode(), CC))
-      return true;
-    Cond.push_back(MachineOperand::CreateImm(CC));
-  }
+  Cond.push_back(getConditionOperand(*First));
   return false;
 }
 
@@ -526,8 +464,8 @@ unsigned AVMInstrInfo::removeBranch(MachineBasicBlock &MBB,
   int Bytes = 0;
   while (!MBB.empty() && Removed != 2) {
     MachineBasicBlock::iterator I = MBB.getLastNonDebugInstr();
-    if (I == MBB.end() ||
-        (!isAVMConditionalBranch(*I) && !isAVMUnconditionalBranch(*I)))
+    if (I == MBB.end() || (!AVM::isConditionalBranch(I->getOpcode()) &&
+                           !AVM::isDirectJump(I->getOpcode())))
       break;
     Bytes += getSemanticBranchSize(*I);
     I->eraseFromParent();
@@ -550,18 +488,18 @@ unsigned AVMInstrInfo::insertBranch(MachineBasicBlock &MBB,
   if (Cond.empty()) {
     BuildMI(&MBB, DL, get(AVM::JMP_PSEUDO)).addMBB(TBB);
     Added = 1;
-    Bytes = 4;
+    Bytes = AVM::Encoding::FarSize;
   } else {
     assert(Cond[0].isImm() && "AVM condition must be an immediate");
     BuildMI(&MBB, DL, get(AVM::BR_CC_PSEUDO))
         .addMBB(TBB)
         .addImm(Cond[0].getImm());
     Added = 1;
-    Bytes = 6;
+    Bytes = AVM::Encoding::RelaxCondSize;
     if (FBB) {
       BuildMI(&MBB, DL, get(AVM::JMP_PSEUDO)).addMBB(FBB);
       ++Added;
-      Bytes += 4;
+      Bytes += AVM::Encoding::FarSize;
     }
   }
   if (BytesAdded)
@@ -573,44 +511,17 @@ bool AVMInstrInfo::reverseBranchCondition(
     SmallVectorImpl<MachineOperand> &Cond) const {
   if (Cond.size() != 1 || !Cond[0].isImm())
     return true;
-  switch (Cond[0].getImm()) {
-  case AVMCC::EQ:
-    Cond[0].setImm(AVMCC::NE);
-    return false;
-  case AVMCC::NE:
-    Cond[0].setImm(AVMCC::EQ);
-    return false;
-  case AVMCC::ULT:
-    Cond[0].setImm(AVMCC::UGE);
-    return false;
-  case AVMCC::UGE:
-    Cond[0].setImm(AVMCC::ULT);
-    return false;
-  case AVMCC::SLT:
-    Cond[0].setImm(AVMCC::SGE);
-    return false;
-  case AVMCC::SGE:
-    Cond[0].setImm(AVMCC::SLT);
-    return false;
-  default:
+  int64_t CC = Cond[0].getImm();
+  if (CC < 0 || CC >= AVMCC::NumConditions)
     return true;
-  }
+  Cond[0].setImm(AVMCC::inverse(CC));
+  return false;
 }
 
 bool AVMInstrInfo::isPredicated(const MachineInstr &MI) const {
-  switch (MI.getOpcode()) {
-  case AVM::CMOV16_PSEUDO:
-  case AVM::CMOV32_PSEUDO:
-  case AVM::CMOV_EQ:
-  case AVM::CMOV_NE:
-  case AVM::CMOV_ULT:
-  case AVM::CMOV_UGE:
-  case AVM::CMOV_SLT:
-  case AVM::CMOV_SGE:
-    return true;
-  default:
-    return false;
-  }
+  unsigned Opcode = MI.getOpcode();
+  return Opcode == AVM::CMOV16_PSEUDO || Opcode == AVM::CMOV32_PSEUDO ||
+         AVM::findCondition(Opcode, &AVM::ConditionOpcodes::CMov);
 }
 
 bool AVMInstrInfo::isPredicable(const MachineInstr &MI) const {

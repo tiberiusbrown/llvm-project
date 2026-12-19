@@ -1,0 +1,98 @@
+//===- AVMOpcodeEncodings.def - Shared AVM MC opcode encodings -------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+#ifndef AVM_FIXED_FLOAT
+#define AVM_FIXED_FLOAT(Opcode, Secondary)
+#endif
+#ifndef AVM_PROGRAM_LOAD
+#define AVM_PROGRAM_LOAD(Opcode, Secondary, IsPair, IsPostIncrement)
+#endif
+#ifndef AVM_ABSOLUTE_DATA
+#define AVM_ABSOLUTE_DATA(Opcode, PagedOpcode, Base, IsStore)
+#endif
+#ifndef AVM_COMPACT_MATRIX
+#define AVM_COMPACT_MATRIX(Opcode, Base)
+#endif
+#ifndef AVM_FULL_UNARY
+#define AVM_FULL_UNARY(Opcode, Prefix, Base)
+#endif
+
+// Page FF, fixed operands.
+AVM_FIXED_FLOAT(FADD_MC, 0x00)
+AVM_FIXED_FLOAT(FSUB_MC, 0x01)
+AVM_FIXED_FLOAT(FMUL_MC, 0x02)
+AVM_FIXED_FLOAT(FDIV_MC, 0x03)
+AVM_FIXED_FLOAT(S16TOF_MC, 0x0c)
+AVM_FIXED_FLOAT(U16TOF_MC, 0x0d)
+AVM_FIXED_FLOAT(FTOS16_MC, 0x0e)
+AVM_FIXED_FLOAT(FTOU16_MC, 0x0f)
+AVM_FIXED_FLOAT(S32TOF_MC, 0x10)
+AVM_FIXED_FLOAT(U32TOF_MC, 0x11)
+AVM_FIXED_FLOAT(FTOS32_MC, 0x12)
+AVM_FIXED_FLOAT(FTOU32_MC, 0x13)
+AVM_FIXED_FLOAT(FCMP_MC, 0x14)
+AVM_FIXED_FLOAT(FSQRT_MC, 0x16)
+AVM_FIXED_FLOAT(FTRUNC_MC, 0x17)
+AVM_FIXED_FLOAT(FFLOOR_MC, 0x18)
+AVM_FIXED_FLOAT(FCEIL_MC, 0x19)
+AVM_FIXED_FLOAT(FROUND_MC, 0x1a)
+AVM_FIXED_FLOAT(FMOD_MC, 0x1b)
+AVM_FIXED_FLOAT(FREMPIO2_MC, 0x1c)
+AVM_FIXED_FLOAT(FMA_MC, 0x1d)
+
+// Page F0, program loads with a PSPEC operand byte.
+AVM_PROGRAM_LOAD(LDP8U, 0x60, false, false)
+AVM_PROGRAM_LOAD(LDP8S, 0x61, false, false)
+AVM_PROGRAM_LOAD(LDP16, 0x62, false, false)
+AVM_PROGRAM_LOAD(LDP24, 0x63, true, false)
+AVM_PROGRAM_LOAD(LDP32, 0x64, true, false)
+AVM_PROGRAM_LOAD(LDP8U_POST, 0x65, false, true)
+AVM_PROGRAM_LOAD(LDP16_POST, 0x66, false, true)
+AVM_PROGRAM_LOAD(LDP24_POST, 0x67, true, true)
+AVM_PROGRAM_LOAD(LDP32_POST, 0x68, true, true)
+
+// Page F0, absolute data accesses in load/store and byte/word order.
+AVM_ABSOLUTE_DATA(LDM8U, LDM8U_PAGED, Encoding::LoadByte, false)
+AVM_ABSOLUTE_DATA(STM8, STM8_PAGED, Encoding::StoreByte, true)
+AVM_ABSOLUTE_DATA(LDM16, LDM16_PAGED, Encoding::LoadWord, false)
+AVM_ABSOLUTE_DATA(STM16, STM16_PAGED, Encoding::StoreWord, true)
+
+// One-byte compact register matrices, in order by high nibble.
+AVM_COMPACT_MATRIX(MOV, 0x00)
+AVM_COMPACT_MATRIX(ADD, 0x10)
+AVM_COMPACT_MATRIX(SUB, 0x20)
+AVM_COMPACT_MATRIX(CMP, 0x30)
+AVM_COMPACT_MATRIX(LD8U, 0x40)
+AVM_COMPACT_MATRIX(ST8, 0x50)
+AVM_COMPACT_MATRIX(LD16, 0x60)
+AVM_COMPACT_MATRIX(ST16, 0x70)
+AVM_COMPACT_MATRIX(AND, 0x80)
+AVM_COMPACT_MATRIX(OR, 0x90)
+AVM_COMPACT_MATRIX(XOR, 0xa0)
+
+// Two-byte instructions with a single full register in the low three bits.
+AVM_FULL_UNARY(ZEXT8, 0xf1, 0x70)
+AVM_FULL_UNARY(SWAP8, 0xf1, 0x78)
+AVM_FULL_UNARY(GETSP, 0xf1, 0x80)
+AVM_FULL_UNARY(SETSP, 0xf1, 0x88)
+AVM_FULL_UNARY(LSL16_1, 0xf4, 0x80)
+AVM_FULL_UNARY(LSR16_1, 0xf4, 0x88)
+AVM_FULL_UNARY(ASR16_1, 0xf4, 0x90)
+AVM_FULL_UNARY(NOT16, 0xf4, 0x98)
+AVM_FULL_UNARY(TST8, 0xf4, 0xa0)
+AVM_FULL_UNARY(INC16, 0xf4, 0xa8)
+AVM_FULL_UNARY(DEC16, 0xf4, 0xb0)
+AVM_FULL_UNARY(BSWAP16, 0xf6, 0x20)
+AVM_FULL_UNARY(TST16, 0xf6, 0x28)
+AVM_FULL_UNARY(SEXT8, 0xf6, 0x40)
+AVM_FULL_UNARY(NEG16, 0xf6, 0x48)
+
+#undef AVM_FIXED_FLOAT
+#undef AVM_PROGRAM_LOAD
+#undef AVM_ABSOLUTE_DATA
+#undef AVM_COMPACT_MATRIX
+#undef AVM_FULL_UNARY

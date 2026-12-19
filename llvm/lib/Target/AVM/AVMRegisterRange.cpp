@@ -389,11 +389,14 @@ AVMRegisterRange::AVMRegisterRange(MachineFunction &MF, const AVMInstrInfo &TII)
     SmallVector<MachineOperand, 2> Cond;
     bool Refine = !TII.analyzeBranch(*MBB, TBB, FBB, Cond, false) &&
                   MBB->succ_size() == 2 && TBB && Cond.size() == 1 &&
-                  Cond[0].isImm();
+                  Cond[0].isImm() && Cond[0].getImm() >= 0 &&
+                  Cond[0].getImm() < AVMCC::NumConditions;
     for (MachineBasicBlock *Succ : MBB->successors()) {
       State Edge = Out;
-      if (Refine)
-        refine(Edge, unsigned(Cond[0].getImm()) ^ unsigned(Succ != TBB));
+      if (Refine) {
+        unsigned CC = Cond[0].getImm();
+        refine(Edge, Succ == TBB ? CC : AVMCC::inverse(CC));
+      }
       auto [It, Inserted] = Entries.try_emplace(Succ, Size, false);
       if (join(It->second, Edge) && Queued.insert(Succ).second)
         Worklist.push_back(Succ);

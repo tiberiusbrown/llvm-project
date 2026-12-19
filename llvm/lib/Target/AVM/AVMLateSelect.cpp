@@ -8,6 +8,7 @@
 #include "AVMCostModel.h"
 #include "AVMInstrInfo.h"
 #include "AVMLatePeephole.h"
+#include "MCTargetDesc/AVMConditionOpcodes.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -114,9 +115,9 @@ static std::optional<SelectMatch> matchSelect(MachineBasicBlock &MBB,
   if (High == MBB.end())
     return std::nullopt;
 
-  auto Condition = llvm::find(CMovOpcodes, Low->getOpcode());
-  if (Condition == std::end(CMovOpcodes) ||
-      High->getOpcode() != Low->getOpcode() ||
+  const ConditionOpcodes *Condition =
+      findCondition(Low->getOpcode(), &ConditionOpcodes::CMov);
+  if (!Condition || High->getOpcode() != Low->getOpcode() ||
       Low->getOperand(0).getReg() != TRI.getSubReg(Dest, sub_lo16) ||
       High->getOperand(0).getReg() != TRI.getSubReg(Dest, sub_hi16) ||
       Low->getOperand(1).getReg() != Low->getOperand(0).getReg() ||
@@ -130,8 +131,7 @@ static std::optional<SelectMatch> matchSelect(MachineBasicBlock &MBB,
       TRI.regsOverlap(Source, Dest))
     return std::nullopt;
 
-  unsigned BranchOpcode =
-      BranchOpcodes[std::distance(std::begin(CMovOpcodes), Condition)];
+  unsigned BranchOpcode = Condition->RelaxBranch;
   return SelectMatch{*Op,   ConditionLoad, *Test,  *Low,
                      *High, Dest,          Source, BranchOpcode};
 }

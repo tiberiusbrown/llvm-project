@@ -4,6 +4,7 @@
 #include "AVMFrameLowering.h"
 #include "AVMInstrInfo.h"
 #include "AVMSubtarget.h"
+#include "MCTargetDesc/AVMConditionOpcodes.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
@@ -44,22 +45,10 @@ static bool isLayoutPredecessor(const MachineBasicBlock &Candidate,
 }
 
 static unsigned getInverseBranchOpcode(unsigned Opcode) {
-  switch (Opcode) {
-  case AVM::RELAX_BR_EQ:
-    return AVM::RELAX_BR_NE;
-  case AVM::RELAX_BR_NE:
-    return AVM::RELAX_BR_EQ;
-  case AVM::RELAX_BR_ULT:
-    return AVM::RELAX_BR_UGE;
-  case AVM::RELAX_BR_UGE:
-    return AVM::RELAX_BR_ULT;
-  case AVM::RELAX_BR_SLT:
-    return AVM::RELAX_BR_SGE;
-  case AVM::RELAX_BR_SGE:
-    return AVM::RELAX_BR_SLT;
-  default:
-    return 0;
-  }
+  if (const AVM::ConditionOpcodes *Cond =
+          AVM::findCondition(Opcode, &AVM::ConditionOpcodes::RelaxBranch))
+    return AVM::Conditions[AVMCC::inverse(Cond->Code)].RelaxBranch;
+  return 0;
 }
 
 static SmallVector<MachineInstr *, 2>

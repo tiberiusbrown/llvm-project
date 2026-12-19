@@ -1,3 +1,4 @@
+#include "MCTargetDesc/AVMConditionOpcodes.h"
 #include "MCTargetDesc/AVMMCTargetDesc.h"
 #include "TargetInfo/AVMTargetInfo.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -10,10 +11,30 @@
 #include "llvm/MC/MCInst.h"
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/Compiler.h"
+#include <optional>
 
 using namespace llvm;
 
 namespace {
+
+namespace Encoding = AVM::Encoding;
+
+struct ProgramLoadEncoding {
+  unsigned Opcode;
+  bool IsPair;
+  bool IsPostIncrement;
+};
+
+std::optional<ProgramLoadEncoding> decodeProgramLoad(unsigned Secondary) {
+  switch (Secondary) {
+#define AVM_PROGRAM_LOAD(Opcode, Byte, IsPair, IsPostIncrement)                 \
+  case Byte:                                                                   \
+    return ProgramLoadEncoding{AVM::Opcode, IsPair, IsPostIncrement};
+#include "MCTargetDesc/AVMOpcodeEncodings.def"
+  default:
+    return std::nullopt;
+  }
+}
 
 bool isKnownSystemService(unsigned Service) {
   switch (Service) {
@@ -125,6 +146,20 @@ class AVMDisassembler final : public MCDisassembler {
     }
   }
 
+  static bool decodeFullUnary(MCInst &MI, uint8_t Prefix, uint8_t Secondary) {
+    switch ((unsigned(Prefix) << 8) | (Secondary & 0xf8)) {
+#define AVM_FULL_UNARY(Opcode, Page, Base)                                      \
+  case (Page << 8) | Base:                                                     \
+    MI.setOpcode(AVM::Opcode);                                                  \
+    break;
+#include "MCTargetDesc/AVMOpcodeEncodings.def"
+    default:
+      return false;
+    }
+    MI.addOperand(MCOperand::createReg(generalPointerRegister(Secondary & 7)));
+    return true;
+  }
+
   static bool decodeQPair12(unsigned Encoded, unsigned &D, unsigned &S) {
     if (Encoded >= 12)
       return false;
@@ -184,17 +219,15 @@ public:
     if (Bytes.empty())
       return Fail;
 
-    if (Bytes[0] == 0xf0) {
+    if (Bytes[0] == Encoding::DataPage) {
       if (Bytes.size() < 2)
         return Fail;
       const uint8_t Secondary = Bytes[1];
-      if (Secondary >= 0x60 && Secondary <= 0x68) {
+      if (const auto Load = decodeProgramLoad(Secondary)) {
         if (Bytes.size() < 3)
           return Fail;
-        const bool IsPair = Secondary == 0x63 || Secondary == 0x64 ||
-                            Secondary == 0x67 || Secondary == 0x68;
         const uint8_t PSPEC = Bytes[2];
-        const auto Destination = IsPair
+        const auto Destination = Load->IsPair
                                      ? pairRegisterFromPSPEC(PSPEC >> 4)
                                      : scalarRegisterFromPSPEC(PSPEC >> 4);
         const auto Address = pairRegisterFromPSPEC(PSPEC & 0xf);
@@ -202,24 +235,13 @@ public:
           Size = 1;
           return Fail;
         }
-        const bool PostIncrement = Secondary >= 0x65;
-        if (PostIncrement &&
-            (IsPair ? *Destination == *Address
-                    : (PSPEC >> 6) == (PSPEC & 0xf) / 4)) {
+        if (Load->IsPostIncrement &&
+            (Load->IsPair ? *Destination == *Address
+                          : (PSPEC >> 6) == (PSPEC & 0xf) / 4)) {
           Size = 1;
           return Fail;
         }
-        switch (Secondary) {
-        case 0x60: MI.setOpcode(AVM::LDP8U); break;
-        case 0x61: MI.setOpcode(AVM::LDP8S); break;
-        case 0x62: MI.setOpcode(AVM::LDP16); break;
-        case 0x63: MI.setOpcode(AVM::LDP24); break;
-        case 0x64: MI.setOpcode(AVM::LDP32); break;
-        case 0x65: MI.setOpcode(AVM::LDP8U_POST); break;
-        case 0x66: MI.setOpcode(AVM::LDP16_POST); break;
-        case 0x67: MI.setOpcode(AVM::LDP24_POST); break;
-        default: MI.setOpcode(AVM::LDP32_POST); break;
-        }
+        MI.setOpcode(Load->Opcode);
         MI.addOperand(MCOperand::createReg(*Destination));
         MI.addOperand(MCOperand::createReg(*Address));
         Size = 3;
@@ -290,21 +312,29 @@ public:
         return Success;
       }
       const bool Paged = Secondary >= 0x80;
-      if (Paged || (Secondary >= 0x40 && Secondary <= 0x5f)) {
-        const unsigned Length = Paged ? 3 : 4;
+      if (Paged || Encoding::isAbsoluteData(Secondary)) {
+        const unsigned Length =
+            Paged ? Encoding::PagedDataSize : Encoding::AbsoluteDataSize;
         if (Bytes.size() < Length)
           return Fail;
-        constexpr unsigned FullOpcodes[] = {AVM::LDM8U, AVM::STM8, AVM::LDM16,
-                                            AVM::STM16};
-        constexpr unsigned PagedOpcodes[] = {AVM::LDM8U_PAGED, AVM::STM8_PAGED,
-                                             AVM::LDM16_PAGED, AVM::STM16_PAGED};
-        const unsigned Kind = (Secondary >> (Paged ? 5 : 3)) & 3;
-        MI.setOpcode(Paged ? PagedOpcodes[Kind] : FullOpcodes[Kind]);
+        static constexpr struct {
+          unsigned Opcode;
+          unsigned PagedOpcode;
+          bool IsStore;
+        } Accesses[] = {
+#define AVM_ABSOLUTE_DATA(Opcode, PagedOpcode, Base, IsStore)                   \
+  {AVM::Opcode, AVM::PagedOpcode, IsStore},
+#include "MCTargetDesc/AVMOpcodeEncodings.def"
+        };
+        const unsigned Kind = Paged ? (Secondary >> 5) & 3
+                                    : Encoding::absoluteDataKind(Secondary);
+        const auto &Access = Accesses[Kind];
+        MI.setOpcode(Paged ? Access.PagedOpcode : Access.Opcode);
         const unsigned RegIndex = (Secondary >> (Paged ? 2 : 0)) & 7;
         const MCRegister Reg = static_cast<MCRegister>(AVM::R0 + RegIndex);
         const unsigned Page = Paged ? (Secondary & 3) + 1 : Bytes[3];
         const int64_t Address = Bytes[2] | (Page << 8);
-        if (Kind & 1) {
+        if (Access.IsStore) {
           MI.addOperand(MCOperand::createImm(Address));
           MI.addOperand(MCOperand::createReg(Reg));
         } else {
@@ -372,16 +402,7 @@ public:
         Size = 2;
         return Success;
       }
-      if (Secondary >= 0x70 && Secondary <= 0x8f) {
-        const unsigned RegIndex = Secondary & 7;
-        switch (Secondary & 0xf8) {
-        case 0x70: MI.setOpcode(AVM::ZEXT8); break;
-        case 0x78: MI.setOpcode(AVM::SWAP8); break;
-        case 0x80: MI.setOpcode(AVM::GETSP); break;
-        default: MI.setOpcode(AVM::SETSP); break;
-        }
-        MI.addOperand(MCOperand::createReg(
-            static_cast<MCRegister>(AVM::R0 + RegIndex)));
+      if (decodeFullUnary(MI, Bytes[0], Secondary)) {
         Size = 2;
         return Success;
       }
@@ -464,38 +485,20 @@ public:
         return Success;
       }
       Size = 2;
-      if (Secondary >= 0x1e)
-        return Fail;
       if (Secondary >= 4 && Secondary < 12) {
         MI.setOpcode(Secondary < 8 ? AVM::FNEG : AVM::FABS);
         MI.addOperand(MCOperand::createReg(programPairRegister(Secondary & 3)));
         return Success;
       }
       switch (Secondary) {
-      case 0x16: MI.setOpcode(AVM::FSQRT_MC); break;
-      case 0x17: MI.setOpcode(AVM::FTRUNC_MC); break;
-      case 0x18: MI.setOpcode(AVM::FFLOOR_MC); break;
-      case 0x19: MI.setOpcode(AVM::FCEIL_MC); break;
-      case 0x1a: MI.setOpcode(AVM::FROUND_MC); break;
-      case 0x1b: MI.setOpcode(AVM::FMOD_MC); break;
-      case 0x1c: MI.setOpcode(AVM::FREMPIO2_MC); break;
-      case 0x1d: MI.setOpcode(AVM::FMA_MC); break;
-      case 0x00: MI.setOpcode(AVM::FADD_MC); break;
-      case 0x01: MI.setOpcode(AVM::FSUB_MC); break;
-      case 0x02: MI.setOpcode(AVM::FMUL_MC); break;
-      case 0x03: MI.setOpcode(AVM::FDIV_MC); break;
-      case 0x0c: MI.setOpcode(AVM::S16TOF_MC); break;
-      case 0x0d: MI.setOpcode(AVM::U16TOF_MC); break;
-      case 0x0e: MI.setOpcode(AVM::FTOS16_MC); break;
-      case 0x0f: MI.setOpcode(AVM::FTOU16_MC); break;
-      case 0x10: MI.setOpcode(AVM::S32TOF_MC); break;
-      case 0x11: MI.setOpcode(AVM::U32TOF_MC); break;
-      case 0x12: MI.setOpcode(AVM::FTOS32_MC); break;
-      case 0x13: MI.setOpcode(AVM::FTOU32_MC); break;
-      case 0x14: MI.setOpcode(AVM::FCMP_MC); break;
-      default: llvm_unreachable("FF range checked above");
+#define AVM_FIXED_FLOAT(Opcode, Byte)                                           \
+  case Byte:                                                                   \
+    MI.setOpcode(AVM::Opcode);                                                  \
+    return Success;
+#include "MCTargetDesc/AVMOpcodeEncodings.def"
+      default:
+        return Fail;
       }
-      return Success;
     }
 
     if (Bytes[0] == 0xf9) {
@@ -604,34 +607,22 @@ public:
         return Fail;
       }
       const uint8_t Secondary = Bytes[1];
-      if (Secondary > 0x1f) {
-        if (Secondary <= 0x27) {
-          MI.setOpcode(AVM::BSWAP16);
-          MI.addOperand(MCOperand::createReg(static_cast<MCRegister>(AVM::R0 + (Secondary - 0x20))));
-        } else if (Secondary <= 0x2f) {
-          MI.setOpcode(AVM::TST16);
-          MI.addOperand(MCOperand::createReg(static_cast<MCRegister>(AVM::R0 + (Secondary - 0x28))));
-        } else if (Secondary <= 0x3f) {
-          MI.setOpcode(AVM::MUL8);
-          MI.addOperand(MCOperand::createReg(compactRegister((Secondary - 0x30) / 4)));
-          MI.addOperand(MCOperand::createReg(compactRegister((Secondary - 0x30) & 3)));
-        } else if (Secondary <= 0x47) {
-          MI.setOpcode(AVM::SEXT8);
-          MI.addOperand(MCOperand::createReg(static_cast<MCRegister>(AVM::R0 + (Secondary - 0x40))));
-        } else if (Secondary <= 0x4f) {
-          MI.setOpcode(AVM::NEG16);
-          MI.addOperand(MCOperand::createReg(static_cast<MCRegister>(AVM::R0 + (Secondary - 0x48))));
-        } else {
-          Size = 1;
-          return Fail;
-        }
+      if (decodeFullUnary(MI, Bytes[0], Secondary)) {
         Size = 2;
         return Success;
       }
-      MI.setOpcode(AVM::F6ST8_POST);
-      MI.addOperand(MCOperand::createReg(compactRegister(Secondary / 8)));
-      MI.addOperand(MCOperand::createReg(
-          static_cast<MCRegister>(AVM::R0 + (Secondary & 7))));
+      if (Secondary < 0x20) {
+        MI.setOpcode(AVM::F6ST8_POST);
+        MI.addOperand(MCOperand::createReg(compactRegister(Secondary / 8)));
+        MI.addOperand(MCOperand::createReg(generalPointerRegister(Secondary & 7)));
+      } else if (Secondary >= 0x30 && Secondary < 0x40) {
+        MI.setOpcode(AVM::MUL8);
+        MI.addOperand(MCOperand::createReg(compactRegister((Secondary & 0xf) / 4)));
+        MI.addOperand(MCOperand::createReg(compactRegister(Secondary & 3)));
+      } else {
+        Size = 1;
+        return Fail;
+      }
       Size = 2;
       return Success;
     }
@@ -696,55 +687,46 @@ public:
       }
     }
 
-    if (Bytes[0] == 0xf8) {
+    if (Bytes[0] == Encoding::CSetPage) {
       if (Bytes.size() < 2) {
         Size = 1;
         return Fail;
       }
       const uint8_t Secondary = Bytes[1];
-      if (Secondary >= 0x30) {
+      const auto Conditions = ArrayRef(AVMCC::Encodings);
+      const auto It = llvm::find_if(Conditions, [Secondary](const auto &Entry) {
+        return Entry.CSetBase == (Secondary & 0xf8);
+      });
+      if (It == Conditions.end()) {
         Size = 1;
         return Fail;
       }
-      const unsigned Family = Secondary & 0x38;
-      const unsigned Reg = Secondary & 7;
-      switch (Family) {
-      case 0x00: MI.setOpcode(AVM::CSET_EQ); break;
-      case 0x08: MI.setOpcode(AVM::CSET_NE); break;
-      case 0x10: MI.setOpcode(AVM::CSET_ULT); break;
-      case 0x18: MI.setOpcode(AVM::CSET_UGE); break;
-      case 0x20: MI.setOpcode(AVM::CSET_SLT); break;
-      default: MI.setOpcode(AVM::CSET_SGE); break;
-      }
-      MI.addOperand(MCOperand::createReg(
-          static_cast<MCRegister>(AVM::R0 + Reg)));
+      MI.setOpcode(AVM::Conditions[It->Code].CSet);
+      MI.addOperand(MCOperand::createReg(generalPointerRegister(Secondary & 7)));
       Size = 2;
       return Success;
     }
 
-    if (Bytes[0] >= 0xfb && Bytes[0] <= 0xfd) {
+    if (Bytes[0] >= AVMCC::Encodings[AVMCC::EQ].CMovPage &&
+        Bytes[0] <= AVMCC::Encodings[AVMCC::SGE].CMovPage) {
       if (Bytes.size() < 2) {
         Size = 1;
         return Fail;
       }
+      const uint8_t Prefix = Bytes[0];
       const uint8_t Secondary = Bytes[1];
-      if (Secondary >= 0x80) {
+      const auto Conditions = ArrayRef(AVMCC::Encodings);
+      const auto It = llvm::find_if(Conditions, [=](const auto &Entry) {
+        return Entry.CMovPage == Prefix &&
+               Entry.CMovBase == (Secondary & 0xc0);
+      });
+      if (It == Conditions.end()) {
         Size = 1;
         return Fail;
       }
-      const unsigned D = (Secondary & 0x38) >> 3;
-      const unsigned S = Secondary & 7;
-      const bool Invert = (Secondary & 0x40) != 0;
-      const unsigned Family = Bytes[0] - 0xfb;
-      static constexpr unsigned Opcodes[3][2] = {
-          {AVM::CMOV_EQ, AVM::CMOV_NE},
-          {AVM::CMOV_ULT, AVM::CMOV_UGE},
-          {AVM::CMOV_SLT, AVM::CMOV_SGE}};
-      MI.setOpcode(Opcodes[Family][Invert]);
-      MI.addOperand(MCOperand::createReg(
-          static_cast<MCRegister>(AVM::R0 + D)));
-      MI.addOperand(MCOperand::createReg(
-          static_cast<MCRegister>(AVM::R0 + S)));
+      MI.setOpcode(AVM::Conditions[It->Code].CMov);
+      MI.addOperand(MCOperand::createReg(generalPointerRegister((Secondary >> 3) & 7)));
+      MI.addOperand(MCOperand::createReg(generalPointerRegister(Secondary & 7)));
       Size = 2;
       return Success;
     }
@@ -768,11 +750,6 @@ public:
           static_cast<MCRegister>(AVM::R0 + S)));
       Size = 2;
       return Success;
-    }
-
-    if (Bytes[0] == 0xff) {
-      Size = 1;
-      return Fail;
     }
 
     if (Bytes[0] == 0xf3) {
@@ -816,20 +793,13 @@ public:
         return Fail;
       }
       const uint8_t Secondary = Bytes[1];
-      if (Secondary > 0xb7) {
-        Size = 1;
-        return Fail;
-      }
-      if (Secondary >= 0x80) {
-        static const unsigned Opcodes[] = {
-            AVM::LSL16_1, AVM::LSR16_1, AVM::ASR16_1, AVM::NOT16,
-            AVM::TST8, AVM::INC16, AVM::DEC16};
-        const unsigned Family = (Secondary - 0x80) / 8;
-        MI.setOpcode(Opcodes[Family]);
-        MI.addOperand(MCOperand::createReg(
-            static_cast<MCRegister>(AVM::R0 + ((Secondary - 0x80) & 7))));
+      if (decodeFullUnary(MI, Bytes[0], Secondary)) {
         Size = 2;
         return Success;
+      }
+      if (Secondary >= 0x80) {
+        Size = 1;
+        return Fail;
       }
       const unsigned CompactIndex = Secondary & 3;
       const unsigned Offset = (Secondary & 0x3f) / 4;
@@ -855,18 +825,14 @@ public:
     }
 
     if (Bytes[0] <= 0xaf) {
-      switch (Bytes[0] >> 4) {
-      case 0x0: MI.setOpcode(AVM::MOV); break;
-      case 0x1: MI.setOpcode(AVM::ADD); break;
-      case 0x2: MI.setOpcode(AVM::SUB); break;
-      case 0x3: MI.setOpcode(AVM::CMP); break;
-      case 0x4: MI.setOpcode(AVM::LD8U); break;
-      case 0x5: MI.setOpcode(AVM::ST8); break;
-      case 0x6: MI.setOpcode(AVM::LD16); break;
-      case 0x7: MI.setOpcode(AVM::ST16); break;
-      case 0x8: MI.setOpcode(AVM::AND); break;
-      case 0x9: MI.setOpcode(AVM::OR); break;
-      default: MI.setOpcode(AVM::XOR); break;
+      switch (Bytes[0] & 0xf0) {
+#define AVM_COMPACT_MATRIX(Opcode, Base)                                        \
+  case Base:                                                                   \
+    MI.setOpcode(AVM::Opcode);                                                  \
+    break;
+#include "MCTargetDesc/AVMOpcodeEncodings.def"
+      default:
+        llvm_unreachable("invalid compact register matrix opcode");
       }
       MI.addOperand(MCOperand::createReg(compactRegister((Bytes[0] >> 2) & 3)));
       MI.addOperand(MCOperand::createReg(compactRegister(Bytes[0] & 3)));
@@ -898,95 +864,65 @@ public:
       return Success;
     }
 
-    if (Bytes[0] >= 0xd0 && Bytes[0] <= 0xd9) {
-      if (Bytes.size() < 2)
+    const uint8_t Opcode = Bytes[0];
+    if (const auto *Cond = AVMCC::decodeBranch8(Opcode);
+        Cond || Opcode == Encoding::Jump8 || Opcode == Encoding::Call8 ||
+        Opcode == Encoding::AdjustSP || Opcode == Encoding::System) {
+      if (Bytes.size() < Encoding::ShortSize)
         return Fail;
-      switch (Bytes[0]) {
-      case 0xd0: MI.setOpcode(AVM::BREQ8); break;
-      case 0xd1: MI.setOpcode(AVM::BRNE8); break;
-      case 0xd2: MI.setOpcode(AVM::BRULT8); break;
-      case 0xd3: MI.setOpcode(AVM::BRSLT8); break;
-      case 0xd4: MI.setOpcode(AVM::JMP8); break;
-      case 0xd5: MI.setOpcode(AVM::CALL8); break;
-      case 0xd8: MI.setOpcode(AVM::BRUGE8); break;
-      case 0xd9: MI.setOpcode(AVM::BRSGE8); break;
-      case 0xd6: {
+      const int64_t Displacement =
+          int64_t(Bytes[1]) - ((Bytes[1] & 0x80) ? 256 : 0);
+      if (Opcode == Encoding::AdjustSP) {
         MI.setOpcode(AVM::ADJSP);
-        const int64_t Adjustment =
-            int64_t(Bytes[1]) - ((Bytes[1] & 0x80) ? 256 : 0);
-        MI.addOperand(MCOperand::createImm(Adjustment));
-        Size = 2;
-        return Success;
-      }
-      default:
+        MI.addOperand(MCOperand::createImm(Displacement));
+      } else if (Opcode == Encoding::System) {
         if (!isKnownSystemService(Bytes[1])) {
           Size = 1;
           return Fail;
         }
         MI.setOpcode(AVM::SYS);
         MI.addOperand(MCOperand::createImm(Bytes[1]));
-        Size = 2;
-        return Success;
+      } else {
+        MI.setOpcode(Cond ? AVM::Conditions[Cond->Code].Branch8
+                          : Opcode == Encoding::Jump8 ? AVM::JMP8 : AVM::CALL8);
+        addDirectControlTarget(MI, Displacement, Address, Encoding::ShortSize,
+                               /*OperandSize=*/1, /*IsRelative=*/true);
       }
-      addDirectControlTarget(MI, int64_t(Bytes[1]) -
-                                 ((Bytes[1] & 0x80) ? 256 : 0),
-                             Address, /*InstructionSize=*/2,
-                             /*OperandSize=*/1, /*IsRelative=*/true);
-      Size = 2;
+      Size = Encoding::ShortSize;
       return Success;
     }
 
-    if (Bytes[0] >= 0xda && Bytes[0] <= 0xdf) {
-      if (Bytes.size() < 3)
+    if (const auto *Cond = AVMCC::decodeBranch16(Opcode);
+        Cond || Opcode == Encoding::Jump16 || Opcode == Encoding::Call16) {
+      if (Bytes.size() < Encoding::LongSize)
         return Fail;
-      switch (Bytes[0]) {
-      case 0xda: MI.setOpcode(AVM::BREQ16); break;
-      case 0xdb: MI.setOpcode(AVM::BRNE16); break;
-      case 0xdc: MI.setOpcode(AVM::BRULT16); break;
-      case 0xdd: MI.setOpcode(AVM::BRUGE16); break;
-      case 0xde: MI.setOpcode(AVM::BRSLT16); break;
-      case 0xdf: MI.setOpcode(AVM::BRSGE16); break;
-      }
+      MI.setOpcode(Cond ? AVM::Conditions[Cond->Code].Branch16
+                        : Opcode == Encoding::Jump16 ? AVM::JMP16
+                                                     : AVM::CALL16);
       addDirectControlTarget(
           MI, int64_t(uint16_t(Bytes[1]) | (uint16_t(Bytes[2]) << 8)) -
                   ((Bytes[2] & 0x80) ? 65536 : 0),
-          Address, /*InstructionSize=*/3, /*OperandSize=*/2,
+          Address, Encoding::LongSize, /*OperandSize=*/2,
           /*IsRelative=*/true);
-      Size = 3;
+      Size = Encoding::LongSize;
       return Success;
     }
 
-    if (Bytes[0] == 0xe0 || Bytes[0] == 0xe1) {
-      if (Bytes.size() < 3)
+    if (Opcode == Encoding::JumpFar || Opcode == Encoding::CallFar) {
+      if (Bytes.size() < Encoding::FarSize)
         return Fail;
-      MI.setOpcode(Bytes[0] == 0xe0 ? AVM::JMP16 : AVM::CALL16);
-      addDirectControlTarget(
-          MI, int64_t(uint16_t(Bytes[1]) | (uint16_t(Bytes[2]) << 8)) -
-                  ((Bytes[2] & 0x80) ? 65536 : 0),
-          Address, /*InstructionSize=*/3, /*OperandSize=*/2,
-          /*IsRelative=*/true);
-      Size = 3;
-      return Success;
-    }
-
-    if (Bytes[0] == 0xe2 || Bytes[0] == 0xe3) {
-      if (Bytes.size() < 4)
-        return Fail;
-      MI.setOpcode(Bytes[0] == 0xe2 ? AVM::JMPF : AVM::CALLF);
+      MI.setOpcode(Opcode == Encoding::JumpFar ? AVM::JMPF : AVM::CALLF);
       addDirectControlTarget(MI, Bytes[1] | uint32_t(Bytes[2]) << 8 |
                                      uint32_t(Bytes[3]) << 16,
-                             Address, /*InstructionSize=*/4,
-                             /*OperandSize=*/3, /*IsRelative=*/false);
-      Size = 4;
+                             Address, Encoding::FarSize, AVM::ProgramAddressSize,
+                             /*IsRelative=*/false);
+      Size = Encoding::FarSize;
       return Success;
     }
 
-    if (Bytes[0] >= 0xe4 && Bytes[0] <= 0xeb) {
-      const unsigned Index = Bytes[0] & 3;
-      static const MCRegister Pairs[] = {AVM::R0R1, AVM::R2R3,
-                                         AVM::R4R5, AVM::R6R7};
-      MI.setOpcode(Bytes[0] < 0xe8 ? AVM::JMPP : AVM::CALLP);
-      MI.addOperand(MCOperand::createReg(Pairs[Index]));
+    if (Opcode >= Encoding::JumpPair && Opcode < Encoding::CallPair + 4) {
+      MI.setOpcode(Opcode < Encoding::CallPair ? AVM::JMPP : AVM::CALLP);
+      MI.addOperand(MCOperand::createReg(programPairRegister(Opcode & 3)));
       Size = 1;
       return Success;
     }
@@ -1038,7 +974,7 @@ public:
       return Success;
     }
 
-    if (Bytes[0] == 0xef) {
+    if (Opcode == Encoding::Return) {
       MI.setOpcode(AVM::RET);
       Size = 1;
       return Success;

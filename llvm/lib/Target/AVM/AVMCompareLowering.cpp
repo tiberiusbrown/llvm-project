@@ -124,7 +124,7 @@ static std::pair<SDValue, SDValue> getAVMCompare(SDValue LHS, SDValue RHS,
       (TargetCond == AVMCC::EQ || TargetCond == AVMCC::NE)) {
     unsigned Predicate = Bool.getConstantOperandVal(0);
     if (TargetCond == AVMCC::EQ)
-      Predicate ^= 1;
+      Predicate = AVMCC::inverse(Predicate);
     return {DAG.getTargetConstant(Predicate, DL, MVT::i16), Bool.getOperand(1)};
   }
 
@@ -307,7 +307,8 @@ static SDValue lowerFPClass(SDValue Value, unsigned Mask, const SDLoc &DL,
     if (P.getOpcode() == AVMISD::CSET && P.use_empty())
       return DAG.getNode(
           AVMISD::CSET, DL, MVT::i16,
-          DAG.getTargetConstant(P.getConstantOperandVal(0) ^ 1, DL, MVT::i16),
+          DAG.getTargetConstant(AVMCC::inverse(P.getConstantOperandVal(0)), DL,
+                                MVT::i16),
           P.getOperand(1));
     return Bin(ISD::XOR, P, C(1));
   };
