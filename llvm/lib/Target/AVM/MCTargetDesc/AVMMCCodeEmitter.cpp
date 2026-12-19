@@ -331,6 +331,19 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
     emit8(Out, (*D << 5) | (*S << 2) | Operation);
   }
 
+  void emitAdd3(const MCInst &MI, SmallVectorImpl<char> &Out) const {
+    if (MI.getNumOperands() != 3 || !MI.getOperand(0).isReg() ||
+        !MI.getOperand(1).isReg() || !MI.getOperand(2).isReg())
+      return error(MI, "expected three register operands");
+    const auto Destination = compactRegIndex(MI.getOperand(0).getReg());
+    const auto Left = coldRegIndex(MI.getOperand(1).getReg());
+    const auto Right = coldRegIndex(MI.getOperand(2).getReg());
+    if (!Destination || !Left || !Right)
+      return error(MI, "expected r4-r7 destination and r0-r3 sources");
+    emit8(Out, 0xf4);
+    emit8(Out, 0xc0 | (*Destination << 4) | (*Left << 2) | *Right);
+  }
+
   void emitFullMultiply16(const MCInst &MI, SmallVectorImpl<char> &Out) const {
     if (MI.getNumOperands() != 2 || !MI.getOperand(0).isReg() ||
         !MI.getOperand(1).isReg()) {
@@ -1174,6 +1187,9 @@ public:
       return;
     case AVM::ADD_RR:
       emitFullArithmetic(MI, Out, 0x00);
+      return;
+    case AVM::ADD3:
+      emitAdd3(MI, Out);
       return;
     case AVM::SUB_RR:
       emitFullArithmetic(MI, Out, 0x30);

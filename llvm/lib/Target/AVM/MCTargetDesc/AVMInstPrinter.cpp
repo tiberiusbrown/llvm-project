@@ -188,6 +188,8 @@ AVMInstPrinter::getMnemonic(const MCInst &MI) const {
     return {"cmov.sge", 0};
   case AVM::ADD:
     return {"add", 0};
+  case AVM::ADD3:
+    return {"add3", 0};
   case AVM::SUB:
     return {"sub", 0};
   case AVM::CMP:
@@ -681,6 +683,14 @@ void AVMInstPrinter::printInst(const MCInst *MI, uint64_t, StringRef Annot,
     OS << '\t';
     printCompactReg(MI->getOperand(0).getReg(), OS);
     OS << ", " << formatImm(MI->getOperand(1).getImm());
+    break;
+  case AVM::ADD3:
+    OS << '\t';
+    printCompactReg(MI->getOperand(0).getReg(), OS);
+    OS << ", ";
+    printFullReg(MI->getOperand(1).getReg(), OS);
+    OS << ", ";
+    printFullReg(MI->getOperand(2).getReg(), OS);
     break;
   case AVM::MOV_RR:
   case AVM::CMP_RR:

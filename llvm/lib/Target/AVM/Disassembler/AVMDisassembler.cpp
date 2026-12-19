@@ -894,6 +894,17 @@ public:
         Size = 2;
         return Success;
       }
+      if (Secondary >= 0xc0) {
+        MI.setOpcode(AVM::ADD3);
+        MI.addOperand(
+            MCOperand::createReg(compactRegister((Secondary >> 4) & 3)));
+        MI.addOperand(
+            MCOperand::createReg(generalPointerRegister((Secondary >> 2) & 3)));
+        MI.addOperand(
+            MCOperand::createReg(generalPointerRegister(Secondary & 3)));
+        Size = 2;
+        return Success;
+      }
       if (Secondary >= 0x80) {
         Size = 1;
         return Fail;

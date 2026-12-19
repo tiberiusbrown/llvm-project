@@ -1387,6 +1387,11 @@ def SWAP8 : AVMUnaryFullRegInst<"swap8 $dst">;
 def GETSP : AVMGetSPInst<"getsp $dst">;
 def SETSP : AVMSetSPInst<"setsp $src">;
 def ADD : AVMCompactTwoAddrInst<"add $dst, $src", 0x1>;
+def ADD3 : AVMInst<"add3 $dst, $lhs, $rhs", 2,
+                   (ins AVMLowRegClass:$lhs, AVMLowRegClass:$rhs)> {
+  let OutOperandList = (outs AVMCompactDest:$dst);
+  let isCommutable = 1;
+}
 def SUB : AVMCompactTwoAddrInst<"sub $dst, $src", 0x2>;
 def CMP : AVMCompactCompareInst<"cmp $left, $right", 0x3>;
 def LD8U : AVMCompactLoadInst<"ld8u $dst, [$addr]", 0x4>;

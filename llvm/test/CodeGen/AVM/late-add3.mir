@@ -1,0 +1,57 @@
+# RUN: llc -mtriple=avm -O2 -run-pass=avm-late-peephole -verify-machineinstrs %s -o - | FileCheck %s
+
+---
+name: fold_mixed_add
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r0, $r1
+    ; CHECK-LABEL: name: fold_mixed_add
+    ; CHECK-NOT: MOV_RR
+    ; CHECK: $r4 = ADD3 $r0, $r1
+    ; CHECK-NEXT: RET {{.*}}implicit $r4, implicit $r0, implicit $r1
+    $r4 = MOV_RR $r0
+    $r4 = ADD_RR $r4, $r1
+    RET implicit-def dead $sp, implicit $sp, implicit $r4, implicit $r0, implicit $r1
+...
+---
+name: fold_aliased_inputs
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r3
+    ; CHECK-LABEL: name: fold_aliased_inputs
+    ; CHECK-NOT: MOV_RR
+    ; CHECK: $r7 = ADD3 $r3, $r3
+    $r7 = MOV_RR $r3
+    $r7 = ADD_RR $r7, killed $r3
+    RET implicit-def dead $sp, implicit $sp, implicit $r7
+...
+---
+name: keep_compact_add
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r5, $r6
+    ; CHECK-LABEL: name: keep_compact_add
+    ; CHECK: $r4 = MOV $r5
+    ; CHECK-NEXT: $r4 = ADD $r4, $r6
+    $r4 = MOV $r5
+    $r4 = ADD $r4, $r6
+    RET implicit-def dead $sp, implicit $sp, implicit $r4
+...
+---
+name: keep_observed_copy
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r0, $r1, $sp
+    ; CHECK-LABEL: name: keep_observed_copy
+    ; CHECK: $r4 = MOV_RR $r0
+    ; CHECK-NEXT: STSP16_COMPACT 4, $r4
+    ; CHECK-NEXT: $r4 = ADD_RR $r4, $r1
+    $r4 = MOV_RR $r0
+    STSP16_COMPACT 4, $r4, implicit $sp
+    $r4 = ADD_RR $r4, $r1
+    RET implicit-def dead $sp, implicit $sp, implicit $r4
+...

@@ -1020,6 +1020,55 @@ static bool selectByBitOne(MachineBasicBlock &MBB, const AVMInstrInfo &TII) {
   return Changed;
 }
 
+static bool isFoldableWordAdd(const MachineInstr &MI) {
+  return (MI.getOpcode() == AVM::ADD || MI.getOpcode() == AVM::ADD_RR) &&
+         canReplaceLateInstruction(MI) && MI.getNumOperands() == 3 &&
+         isWordUse(MI.getOperand(1)) && isWordUse(MI.getOperand(2)) &&
+         MI.getOperand(0).getReg() == MI.getOperand(1).getReg();
+}
+
+static bool isProfitableWordFold(const AVMInstrInfo &TII, unsigned Opcode,
+                                 AVM::AVMCostKind Cost,
+                                 const MachineInstr &First,
+                                 const MachineInstr &Second) {
+  return TII.get(Opcode).getSize() <
+             TII.getInstSizeInBytes(First) + TII.getInstSizeInBytes(Second) &&
+         AVM::getFixedCycles(Cost) < TII.getInstrLatency(nullptr, First) +
+                                         TII.getInstrLatency(nullptr, Second);
+}
+
+static bool foldThreeRegisterAdds(MachineBasicBlock &MBB,
+                                  const AVMInstrInfo &TII) {
+  bool Changed = false;
+  for (auto It = MBB.begin(); It != MBB.end();) {
+    auto Copy = It++;
+    if (Copy->getOpcode() != AVM::MOV_RR || !canReplaceLateInstruction(*Copy) ||
+        Copy->getNumOperands() != 2 || !isWordUse(Copy->getOperand(1)) ||
+        It == MBB.end() || !isFoldableWordAdd(*It))
+      continue;
+    Register Dest = Copy->getOperand(0).getReg();
+    Register Left = Copy->getOperand(1).getReg();
+    Register Right = It->getOperand(2).getReg();
+    const auto &Upper = AVM::UpperGPR16RegClass;
+    if (It->getOperand(0).getReg() != Dest || !Upper.contains(Dest) ||
+        Upper.contains(Left) || Upper.contains(Right) ||
+        !isProfitableWordFold(TII, AVM::ADD3, AVM::AVMCostKind::Add3, *Copy,
+                              *It))
+      continue;
+
+    // The copy feeds the tied destination. Both lower inputs and CC retain
+    // their values, and no instruction can observe the copied intermediate.
+    BuildMI(MBB, Copy, MIMetadata(*It), TII.get(AVM::ADD3))
+        .add(It->getOperand(0))
+        .addReg(Left)
+        .addReg(Right)
+        .setMIFlags(It->getFlags());
+    It = MBB.erase(Copy, std::next(It));
+    Changed = true;
+  }
+  return Changed;
+}
+
 // A duplicated epilogue can extend physical register lifetimes across the
 // split. Rebuild live-ins once, after the final CFG change.
 static bool optimizeReturnSelect(MachineFunction &MF, const AVMInstrInfo &TII) {
@@ -1074,6 +1123,7 @@ public:
       Changed |= retargetImmediateCopies(MBB, TII);
       Changed |= materializeBitwiseConstantsInUpperRegisters(MBB, TII);
       Changed |= foldByteWindows(MBB, TII);
+      Changed |= foldThreeRegisterAdds(MBB, TII);
     }
     // The range analysis is valid only for the original CFG.
     Changed |= optimizeReturnSelect(MF, TII);

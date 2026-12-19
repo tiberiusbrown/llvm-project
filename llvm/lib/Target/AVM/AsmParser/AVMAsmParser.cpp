@@ -790,6 +790,20 @@ class AVMAsmParser final : public MCTargetAsmParser {
                              Operands, Name, NameLoc);
   }
 
+  bool parseAdd3(StringRef Name, SMLoc NameLoc, OperandVector &Operands) {
+    MCRegister Destination, Left, Right;
+    if (parseCompactReg(Destination) || Parser.parseComma() ||
+        parseColdReg(Left) || Parser.parseComma() || parseColdReg(Right))
+      return true;
+    MCInst Inst;
+    Inst.setOpcode(AVM::ADD3);
+    Inst.addOperand(MCOperand::createReg(Destination));
+    Inst.addOperand(MCOperand::createReg(Left));
+    Inst.addOperand(MCOperand::createReg(Right));
+    return finishInstruction(std::move(Inst), Parser.getTok().getLoc(),
+                             Operands, Name, NameLoc);
+  }
+
   bool parseF1FullReg(unsigned Opcode, StringRef Name, SMLoc NameLoc,
                       OperandVector &Operands) {
     MCRegister Reg;
@@ -1460,6 +1474,8 @@ public:
     if (Lower == "add") {
       return parseRegisterPair(AVM::ADD, AVM::ADD_RR, Name, NameLoc, Operands);
     }
+    if (Lower == "add3")
+      return parseAdd3(Name, NameLoc, Operands);
     if (Lower == "sub") {
       return parseRegisterPair(AVM::SUB, AVM::SUB_RR, Name, NameLoc, Operands);
     }
