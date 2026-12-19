@@ -545,6 +545,21 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
     emit8(Out, Displacement + 32);
   }
 
+  void emitIndexedStackAddress(const MCInst &MI,
+                               SmallVectorImpl<char> &Out) const {
+    if (MI.getNumOperands() != 3 || !MI.getOperand(0).isReg() ||
+        !MI.getOperand(1).isReg() || !MI.getOperand(2).isImm())
+      return error(MI, "expected two registers and an unsigned 8-bit offset");
+    const auto Destination = stackRegIndex(MI.getOperand(0).getReg());
+    const auto Index = stackRegIndex(MI.getOperand(1).getReg());
+    const int64_t Offset = MI.getOperand(2).getImm();
+    if (!Destination || !Index || !isUInt<8>(Offset))
+      return error(MI, "expected registers r0-r7 and an unsigned 8-bit offset");
+    emit8(Out, 0xed);
+    emit8(Out, (*Destination << 5) | (*Index << 1) | 1);
+    emit8(Out, Offset);
+  }
+
   void emitF7Memory(const MCInst &MI, SmallVectorImpl<char> &Out, unsigned Base,
                     bool IsStore) const {
     if (MI.getNumOperands() != 2 || !MI.getOperand(0).isReg() ||
@@ -1348,6 +1363,9 @@ public:
       return;
     case AVM::LEASP:
       emitStackU8(MI, Out, 0x10);
+      return;
+    case AVM::LEASP_INDEX:
+      emitIndexedStackAddress(MI, Out);
       return;
     case AVM::LDSP8U:
       emitStackU8(MI, Out, 0x18);

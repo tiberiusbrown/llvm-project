@@ -1501,6 +1501,11 @@ def COLDLDI16 : AVMColdRegImm16Inst<"ldi16 $reg, $imm">;
 def COLDADDIS8 : AVMColdRegS8TwoAddrInst<"addi.s8 $dst, $imm">;
 def COLDCMPIS8 : AVMColdCompareIS8Inst<"cmpi.s8 $reg, $imm">;
 def LEASP : AVMStackRegU8Inst<"leasp $reg, $imm"> { let Uses = [SP]; }
+def LEASP_INDEX : AVMInst<"lea.sp $dst, $index, $offset", 3,
+                          (ins AVMStackReg:$index, AVMImm8:$offset)> {
+  let OutOperandList = (outs AVMStackReg:$dst);
+  let Uses = [SP];
+}
 def LDSP8U : AVMStackLoadInst<"ldsp8u $reg, [sp+$offset]">;
 def LDSP8U_COMPACT : AVMCompactStackLoadInst<"ldsp8u $dst, [sp+$offset]">;
 def LDSP8S : AVMStackLoadInst<"ldsp8s $reg, [sp+$offset]">;

@@ -1063,14 +1063,23 @@ public:
       if (Bytes.size() < 3)
         return Fail;
       const uint8_t Spec = Bytes[1];
-      if (Spec & 1) {
-        Size = 1;
-        return Fail;
-      }
       const unsigned DataIndex = Spec >> 5;
       const bool IsWord = Spec & 0x10;
       const unsigned AddressIndex = (Spec >> 1) & 7;
       const bool IsStore = Bytes[0] == 0xee;
+      if (Spec & 1) {
+        if (IsStore || IsWord) {
+          Size = 1;
+          return Fail;
+        }
+        MI.setOpcode(AVM::LEASP_INDEX);
+        MI.addOperand(MCOperand::createReg(generalPointerRegister(DataIndex)));
+        MI.addOperand(
+            MCOperand::createReg(generalPointerRegister(AddressIndex)));
+        MI.addOperand(MCOperand::createImm(Bytes[2]));
+        Size = 3;
+        return Success;
+      }
       if (IsStore)
         MI.setOpcode(IsWord ? AVM::DPST16 : AVM::DPST8);
       else

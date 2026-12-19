@@ -1071,6 +1071,8 @@ unsigned AVMInstrInfo::getInstrLatency(const InstrItineraryData *ItinData,
     return Fixed(AVMCostKind::StSp32);
   case AVM::ADD3:
     return Fixed(AVMCostKind::Add3);
+  case AVM::LEASP_INDEX:
+    return Fixed(AVMCostKind::LeaSPIndex);
   case AVM::ENTER:
     return Fixed(AVMCostKind::Enter);
   case AVM::LEAVE:

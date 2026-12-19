@@ -530,17 +530,23 @@ class AVMAsmParser final : public MCTargetAsmParser {
     return false;
   }
 
-  bool parseLEASP(StringRef Name, SMLoc NameLoc, OperandVector &Operands) {
-    MCRegister Reg;
+  bool parseLEASP(unsigned Opcode, StringRef Name, SMLoc NameLoc,
+                  OperandVector &Operands) {
+    MCRegister Reg, Index;
     if (parseStackReg(Reg) || Parser.parseComma())
+      return true;
+    if (Opcode == AVM::LEASP_INDEX &&
+        (parseStackReg(Index) || Parser.parseComma()))
       return true;
     uint64_t Value = 0;
     SMLoc ExprLoc;
     if (parseAbsoluteU8(Value, ExprLoc))
       return true;
     MCInst Inst;
-    Inst.setOpcode(AVM::LEASP);
+    Inst.setOpcode(Opcode);
     Inst.addOperand(MCOperand::createReg(Reg));
+    if (Index)
+      Inst.addOperand(MCOperand::createReg(Index));
     Inst.addOperand(MCOperand::createImm(Value));
     return finishInstruction(std::move(Inst), Parser.getTok().getLoc(),
                              Operands, Name, NameLoc);
@@ -1592,7 +1598,9 @@ public:
       return parseCompactImmediate(AVM::CMPIS8, true, 8, Name, NameLoc,
                                    Operands);
     if (Lower == "leasp")
-      return parseLEASP(Name, NameLoc, Operands);
+      return parseLEASP(AVM::LEASP, Name, NameLoc, Operands);
+    if (Lower == "lea.sp")
+      return parseLEASP(AVM::LEASP_INDEX, Name, NameLoc, Operands);
     if (Lower == "ldsp8u")
       return parseSPMemoryInstruction(AVM::LDSP8U, false, Name, NameLoc,
                                       Operands, AVM::LDSP8U_COMPACT);

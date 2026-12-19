@@ -336,6 +336,8 @@ AVMInstPrinter::getMnemonic(const MCInst &MI) const {
     return {"cmpi.s8", 0};
   case AVM::LEASP:
     return {"leasp", 0};
+  case AVM::LEASP_INDEX:
+    return {"lea.sp", 0};
   case AVM::LDSP8U:
     return {"ldsp8u", 0};
   case AVM::LDSP8U_COMPACT:
@@ -754,6 +756,14 @@ void AVMInstPrinter::printInst(const MCInst *MI, uint64_t, StringRef Annot,
     printFullReg(MI->getOperand(0).getReg(), OS);
     OS << ", ";
     printOperand(MI->getOperand(1), OS);
+    break;
+  case AVM::LEASP_INDEX:
+    OS << '\t';
+    printFullReg(MI->getOperand(0).getReg(), OS);
+    OS << ", ";
+    printFullReg(MI->getOperand(1).getReg(), OS);
+    OS << ", ";
+    printOperand(MI->getOperand(2), OS);
     break;
   case AVM::LDSP8U:
   case AVM::LDSP8S:

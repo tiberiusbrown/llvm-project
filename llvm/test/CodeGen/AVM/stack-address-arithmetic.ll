@@ -1,13 +1,14 @@
-; RUN: llc -mtriple=avm -O0 -verify-machineinstrs < %s | FileCheck %s
-; RUN: llc -mtriple=avm -O2 -verify-machineinstrs < %s | FileCheck %s
+; RUN: llc -mtriple=avm -O0 -verify-machineinstrs < %s | FileCheck %s --check-prefixes=CHECK,O0
+; RUN: llc -mtriple=avm -O2 -verify-machineinstrs < %s | FileCheck %s --check-prefixes=CHECK,O2
 
 ; Integer offsets from converted stack addresses may wrap below zero. They
 ; must not be rejected as negative frame displacements during frame lowering.
 define i16 @below_stack_address() nounwind {
 ; CHECK-LABEL: below_stack_address:
-; CHECK-DAG: leasp
-; CHECK-DAG: ldi16 {{r[0-7]}}, {{(-2561|62975)}}
-; CHECK: add {{r[0-7]}},
+; CHECK: ldi16 [[INDEX:r[0-7]]], {{(-2561|62975)}}
+; O0: leasp [[BASE:r[0-7]]], 0
+; O0: add [[BASE]], [[INDEX]]
+; O2: lea.sp {{r[0-7]}}, [[INDEX]], 0
 ; CHECK: ret
   %local = alloca [6 x i8], align 1
   %address = ptrtoint ptr %local to i16

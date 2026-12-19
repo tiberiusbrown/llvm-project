@@ -1069,6 +1069,72 @@ static bool foldThreeRegisterAdds(MachineBasicBlock &MBB,
   return Changed;
 }
 
+static MachineInstr *tryFoldIndexedStackAddress(MachineBasicBlock &MBB,
+                                                MachineBasicBlock::iterator Add,
+                                                const AVMInstrInfo &TII,
+                                                const LivePhysRegs &Live) {
+  if (Add == MBB.begin() || !isFoldableWordAdd(*Add))
+    return nullptr;
+  auto Lea = std::prev(Add);
+  if (Lea->getOpcode() != AVM::LEASP || !canReplaceLateInstruction(*Lea) ||
+      Lea->getNumOperands() != 3 || !Lea->getOperand(1).isImm() ||
+      !isUInt<8>(Lea->getOperand(1).getImm()) ||
+      !isProfitableWordFold(TII, AVM::LEASP_INDEX, AVM::AVMCostKind::LeaSPIndex,
+                            *Lea, *Add))
+    return nullptr;
+
+  Register Base = Lea->getOperand(0).getReg();
+  Register Dest = Add->getOperand(0).getReg();
+  Register Other = Add->getOperand(2).getReg();
+  Register Index = Other;
+  if (Base == Dest) {
+    // Adding the base to itself uses the computed SP address twice.
+    if (Base == Other)
+      return nullptr;
+  } else {
+    // ADD may have kept the old index in its tied destination. Removing LEASP
+    // then requires the separate base to be dead, including aliasing uses.
+    const auto &MRI = MBB.getParent()->getRegInfo();
+    if (Base != Other || !Live.available(MRI, Base))
+      return nullptr;
+    const auto &TRI = TII.getRegisterInfo();
+    for (MCRegAliasIterator Alias(Base, &TRI, true); Alias.isValid(); ++Alias)
+      if (any_of(MRI.use_operands(*Alias), [](const MachineOperand &MO) {
+            return MO.getParent()->isDebugInstr();
+          }))
+        return nullptr;
+    Index = Dest;
+  }
+
+  MachineInstr *Indexed =
+      BuildMI(MBB, Lea, MIMetadata(*Add), TII.get(AVM::LEASP_INDEX))
+          .add(Add->getOperand(0))
+          .addReg(Index)
+          .addImm(Lea->getOperand(1).getImm())
+          .setMIFlags(Add->getFlags());
+  MBB.erase(Lea, std::next(Add));
+  return Indexed;
+}
+
+static bool foldIndexedStackAddresses(MachineBasicBlock &MBB,
+                                      const AVMInstrInfo &TII) {
+  if (!MBB.getParent()->getRegInfo().tracksLiveness())
+    return false;
+  LivePhysRegs Live(TII.getRegisterInfo());
+  Live.addLiveOuts(MBB);
+  bool Changed = false;
+  for (auto It = MBB.end(); It != MBB.begin();) {
+    --It;
+    if (MachineInstr *Indexed =
+            tryFoldIndexedStackAddress(MBB, It, TII, Live)) {
+      It = Indexed->getIterator();
+      Changed = true;
+    }
+    Live.stepBackward(*It);
+  }
+  return Changed;
+}
+
 // A duplicated epilogue can extend physical register lifetimes across the
 // split. Rebuild live-ins once, after the final CFG change.
 static bool optimizeReturnSelect(MachineFunction &MF, const AVMInstrInfo &TII) {
@@ -1124,6 +1190,7 @@ public:
       Changed |= materializeBitwiseConstantsInUpperRegisters(MBB, TII);
       Changed |= foldByteWindows(MBB, TII);
       Changed |= foldThreeRegisterAdds(MBB, TII);
+      Changed |= foldIndexedStackAddresses(MBB, TII);
     }
     // The range analysis is valid only for the original CFG.
     Changed |= optimizeReturnSelect(MF, TII);

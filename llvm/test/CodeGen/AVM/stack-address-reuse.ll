@@ -66,10 +66,10 @@ exit:
 define void @outgoing_arguments(i16 %index) {
 ; CHECK-LABEL: outgoing_arguments:
 ; CHECK: adjsp -4
-; CHECK: leasp {{r[0-7]}}, 4
+; CHECK: lea.sp {{r[0-7]}}, {{r[0-7]}}, 4
 ; CHECK: call take
 ; CHECK-NEXT: adjsp 4
-; CHECK-NOT: leasp
+; CHECK-NOT: {{leasp|lea\.sp}}
 ; CHECK: st8
 ; CHECK: ret
 ; ISEL-LABEL: name: outgoing_arguments

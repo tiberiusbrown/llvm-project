@@ -1,0 +1,55 @@
+# RUN: llc -mtriple=avm -O2 -run-pass=avm-late-peephole -verify-machineinstrs %s -o - | FileCheck %s
+
+---
+name: fold_base_in_destination
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r5, $sp
+    ; CHECK-LABEL: name: fold_base_in_destination
+    ; CHECK: $r4 = LEASP_INDEX $r5, 26, implicit $sp
+    ; CHECK-NEXT: RET {{.*}}implicit $r4, implicit $r5
+    $r4 = LEASP 26, implicit $sp
+    $r4 = ADD $r4, $r5
+    RET implicit-def dead $sp, implicit $sp, implicit $r4, implicit $r5
+...
+---
+name: fold_index_in_destination
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r4, $sp
+    ; CHECK-LABEL: name: fold_index_in_destination
+    ; CHECK: $r4 = LEASP_INDEX $r4, 255, implicit $sp
+    ; CHECK-NEXT: RET {{.*}}implicit $r4
+    $r1 = LEASP 255, implicit $sp
+    $r4 = ADD_RR $r4, $r1
+    RET implicit-def dead $sp, implicit $sp, implicit $r4
+...
+---
+name: keep_live_base
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r4, $sp
+    ; CHECK-LABEL: name: keep_live_base
+    ; CHECK: $r5 = LEASP 0, implicit $sp
+    ; CHECK-NEXT: $r4 = ADD $r4, $r5
+    ; CHECK-NEXT: RET {{.*}}implicit $r4r5
+    $r5 = LEASP 0, implicit $sp
+    $r4 = ADD $r4, $r5
+    RET implicit-def dead $sp, implicit $sp, implicit $r4r5
+...
+---
+name: keep_self_add
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $sp
+    ; CHECK-LABEL: name: keep_self_add
+    ; CHECK: $r4 = LEASP 7, implicit $sp
+    ; CHECK-NEXT: $r4 = ADD $r4, $r4
+    $r4 = LEASP 7, implicit $sp
+    $r4 = ADD $r4, $r4
+    RET implicit-def dead $sp, implicit $sp, implicit $r4
+...
