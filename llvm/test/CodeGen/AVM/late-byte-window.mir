@@ -1,0 +1,174 @@
+# RUN: llc -mtriple=avm -O2 -run-pass=avm-late-peephole \
+# RUN:   -verify-machineinstrs %s -o - | FileCheck %s
+
+--- |
+  target triple = "avm"
+  @ram = internal global [32 x i8] zeroinitializer
+  @flash = internal constant [32 x i8] zeroinitializer
+
+  define void @global_window(i16 %i) {
+    %first = getelementptr i8, ptr @ram, i16 %i
+    ret void
+  }
+  define void @stack_window() {
+    %bytes = alloca [2 x i8], align 1
+    ret void
+  }
+  define void @keep_base_read() { ret void }
+  define void @keep_pair_clobber() { ret void }
+  define void @keep_overlap() { ret void }
+  define void @keep_unknown(ptr %p) { ret void }
+  define void @keep_flash() { ret void }
+  define void @keep_volatile() { ret void }
+  define void @keep_gap() { ret void }
+...
+---
+name: global_window
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r6
+    ; CHECK-LABEL: name: global_window
+    ; CHECK: early-clobber $r4, $r6 = F7LD8U_POST $r6 :: (load (s8) from %ir.first)
+    ; CHECK-NEXT: early-clobber $r5, $r6 = F7LD8U_POST $r6 :: (load (s8) from %ir.first + 1)
+    ; CHECK-NEXT: $r4 = ADD killed $r4, killed $r5
+    ; CHECK-NEXT: early-clobber $r5, $r6 = F7LD8U_POST $r6 :: (load (s8) from %ir.first + 2)
+    ; CHECK-NEXT: $r7 = LD8U $r6 :: (load (s8) from %ir.first + 3)
+    ; CHECK-NEXT: $r4 = ADD killed $r4, killed $r5
+    ; CHECK-NEXT: $r6 = ADDIS8 killed $r6, -2
+    ; CHECK-NEXT: RET
+    $r4 = LD8U $r6 :: (load (s8) from %ir.first)
+    $r5 = DPLD8U $r6, 1 :: (load (s8) from %ir.first + 1)
+    $r4 = ADD killed $r4, killed $r5
+    $r5 = DPLD8U $r6, 2 :: (load (s8) from %ir.first + 2)
+    $r7 = DPLD8U $r6, 3 :: (load (s8) from %ir.first + 3)
+    $r4 = ADD killed $r4, killed $r5
+    $r6 = INC16 killed $r6
+    RET implicit $r4, implicit $r6, implicit $r7, implicit-def dead $sp, implicit $sp
+...
+---
+name: stack_window
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r6
+    ; CHECK-LABEL: name: stack_window
+    ; CHECK: early-clobber $r4, $r6 = F7LD8U_POST $r6 :: (load (s8) from %ir.bytes)
+    ; CHECK-NEXT: $r5 = LD8U $r6 :: (load (s8) from %ir.bytes + 1)
+    ; CHECK-NEXT: RET
+    $r4 = LD8U $r6 :: (load (s8) from %ir.bytes)
+    $r5 = DPLD8U $r6, 1 :: (load (s8) from %ir.bytes + 1)
+    $r6 = INC16 killed $r6
+    RET implicit $r4, implicit $r5, implicit $r6, implicit-def dead $sp, implicit $sp
+...
+---
+name: keep_base_read
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r6
+    ; CHECK-LABEL: name: keep_base_read
+    ; CHECK: $r4 = LD8U $r6
+    ; CHECK-NEXT: $r5 = DPLD8U $r6, 1
+    ; CHECK-NEXT: $r5 = XOR $r5, $r6
+    ; CHECK-NEXT: $r6 = INC16 killed $r6
+    $r4 = LD8U $r6 :: (load (s8) from @ram)
+    $r5 = DPLD8U $r6, 1 :: (load (s8) from @ram + 1)
+    $r5 = XOR $r5, $r6
+    $r6 = INC16 killed $r6
+    RET implicit $r4, implicit $r5, implicit $r6, implicit-def dead $sp, implicit $sp
+...
+---
+name: keep_pair_clobber
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r0r1, $r6
+    ; CHECK-LABEL: name: keep_pair_clobber
+    ; CHECK: $r4 = LD8U $r6
+    ; CHECK-NEXT: $r6r7 = MOV32_F2 $r0r1
+    ; CHECK-NEXT: $r5 = DPLD8U $r6, 1
+    ; CHECK-NEXT: $r6 = INC16 killed $r6
+    $r4 = LD8U $r6 :: (load (s8) from @ram)
+    $r6r7 = MOV32_F2 $r0r1
+    $r5 = DPLD8U $r6, 1 :: (load (s8) from @ram + 1)
+    $r6 = INC16 killed $r6
+    RET implicit $r4, implicit $r5, implicit $r6, implicit-def dead $sp, implicit $sp
+...
+---
+name: keep_overlap
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r6
+    ; CHECK-LABEL: name: keep_overlap
+    ; CHECK: $r4 = LD8U $r6
+    ; CHECK-NEXT: $r6 = DPLD8U $r6, 1
+    ; CHECK-NEXT: $r6 = INC16 killed $r6
+    $r4 = LD8U $r6 :: (load (s8) from @ram)
+    $r6 = DPLD8U $r6, 1 :: (load (s8) from @ram + 1)
+    $r6 = INC16 killed $r6
+    RET implicit $r4, implicit $r6, implicit-def dead $sp, implicit $sp
+...
+---
+name: keep_unknown
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r6
+    ; CHECK-LABEL: name: keep_unknown
+    ; CHECK: $r4 = LD8U $r6
+    ; CHECK-NEXT: $r5 = DPLD8U $r6, 1
+    ; CHECK-NEXT: $r6 = INC16 killed $r6
+    $r4 = LD8U $r6 :: (load (s8) from %ir.p)
+    $r5 = DPLD8U $r6, 1 :: (load (s8) from %ir.p + 1)
+    $r6 = INC16 killed $r6
+    RET implicit $r4, implicit $r5, implicit $r6, implicit-def dead $sp, implicit $sp
+...
+---
+name: keep_flash
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r6
+    ; CHECK-LABEL: name: keep_flash
+    ; CHECK: $r4 = LD8U $r6
+    ; CHECK-NEXT: $r5 = DPLD8U $r6, 1
+    ; CHECK-NEXT: $r6 = INC16 killed $r6
+    $r4 = LD8U $r6 :: (load (s8) from @flash)
+    $r5 = DPLD8U $r6, 1 :: (load (s8) from @flash + 1)
+    $r6 = INC16 killed $r6
+    RET implicit $r4, implicit $r5, implicit $r6, implicit-def dead $sp, implicit $sp
+...
+---
+name: keep_volatile
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r6
+    ; CHECK-LABEL: name: keep_volatile
+    ; CHECK: $r4 = LD8U $r6
+    ; CHECK-NEXT: $r5 = DPLD8U $r6, 1 :: (volatile load (s8) from @ram + 1)
+    ; CHECK-NEXT: $r6 = INC16 killed $r6
+    $r4 = LD8U $r6 :: (load (s8) from @ram)
+    $r5 = DPLD8U $r6, 1 :: (volatile load (s8) from @ram + 1)
+    $r6 = INC16 killed $r6
+    RET implicit $r4, implicit $r5, implicit $r6, implicit-def dead $sp, implicit $sp
+...
+---
+name: keep_gap
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r6
+    ; CHECK-LABEL: name: keep_gap
+    ; CHECK: $r4 = LD8U $r6
+    ; CHECK-NEXT: $r5 = DPLD8U $r6, 1
+    ; CHECK-NEXT: $r7 = DPLD8U $r6, 3
+    ; CHECK-NEXT: $r6 = INC16 killed $r6
+    $r4 = LD8U $r6 :: (load (s8) from @ram)
+    $r5 = DPLD8U $r6, 1 :: (load (s8) from @ram + 1)
+    $r7 = DPLD8U $r6, 3 :: (load (s8) from @ram + 3)
+    $r6 = INC16 killed $r6
+    RET implicit $r4, implicit $r5, implicit $r6, implicit $r7, implicit-def dead $sp, implicit $sp
+...

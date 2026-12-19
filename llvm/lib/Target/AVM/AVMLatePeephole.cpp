@@ -8,12 +8,16 @@
 #include "MCTargetDesc/AVMConditionOpcodes.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Analysis/ValueTracking.h"
 #include "llvm/CodeGen/LivePhysRegs.h"
 #include "llvm/CodeGen/LiveRegUnits.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
+#include "llvm/IR/GlobalVariable.h"
+#include "llvm/IR/Instructions.h"
 #include "llvm/InitializePasses.h"
+#include "llvm/Support/MathExtras.h"
 #include <initializer_list>
 #include <iterator>
 
@@ -395,6 +399,92 @@ static bool removeCopiesFromSinglePredecessors(MachineBasicBlock &MBB,
     if (RemoveOffset)
       It = MBB.erase(It);
     Copy.eraseFromParent();
+    Changed = true;
+  }
+  return Changed;
+}
+
+// AS0 includes a flash window, where a displaced load can be faster than
+// postincrement. Only use the SRAM timings for objects with known storage.
+static bool isSRAMLoad(const MachineInstr &MI) {
+  if (!MI.hasOneMemOperand() || MI.hasOrderedMemoryRef())
+    return false;
+  const MachineMemOperand *MMO = *MI.memoperands_begin();
+  if (MMO->getAddrSpace() != 0 || !MMO->getValue())
+    return false;
+  SmallVector<const Value *, 2> Objects;
+  getUnderlyingObjects(MMO->getValue(), Objects);
+  return !Objects.empty() && llvm::all_of(Objects, [](const Value *V) {
+    if (isa<AllocaInst>(V))
+      return true;
+    const auto *GV = dyn_cast<GlobalVariable>(V);
+    return GV && GV->hasLocalLinkage() && !GV->isConstant() &&
+           !GV->hasSection() && GV->getAddressSpace() == 0;
+  });
+}
+
+// A sliding byte window reads B through B+N-1, then advances B by one.
+// Walk it using N-1 postincrements and a final plain load. Each displaced
+// SRAM load replaced this way saves five cycles and one byte. The final
+// load recovers the compact encoding of the original first load.
+static bool foldByteWindows(MachineBasicBlock &MBB, const AVMInstrInfo &TII) {
+  const AVMRegisterInfo &TRI = TII.getRegisterInfo();
+  bool Changed = false;
+  for (auto It = MBB.begin(); It != MBB.end();) {
+    MachineInstr &First = *It++;
+    if (First.getOpcode() != AVM::LD8U || First.isBundled() ||
+        First.getNumOperands() != 2 || First.getOperand(1).isUndef())
+      continue;
+    Register Base = First.getOperand(1).getReg();
+    if (First.getOperand(0).getReg() == Base || !isSRAMLoad(First))
+      continue;
+
+    SmallVector<MachineInstr *, 16> Loads{&First};
+    auto End = It;
+    for (; End != MBB.end(); ++End) {
+      if (End->isBundled() || End->isCall() || End->isInlineAsm() ||
+          End->isTerminator() || End->hasUnmodeledSideEffects())
+        break;
+      if (End->modifiesRegister(Base, &TRI))
+        break;
+      if (!End->readsRegister(Base, &TRI))
+        continue;
+      if (End->getOpcode() != AVM::DPLD8U || End->getNumOperands() != 3 ||
+          End->getOperand(1).getReg() != Base ||
+          !AVM::UpperGPR16RegClass.contains(End->getOperand(0).getReg()) ||
+          !End->getOperand(2).isImm() ||
+          End->getOperand(2).getImm() != int64_t(Loads.size()) ||
+          !isSRAMLoad(*End))
+        break;
+      Loads.push_back(&*End);
+    }
+    int64_t Adjustment = 2 - int64_t(Loads.size());
+    if (Loads.size() < 2 || !isInt<8>(Adjustment) || End == MBB.end() ||
+        End->isBundled() || End->getOpcode() != AVM::INC16 ||
+        End->getNumOperands() != 2 || End->getOperand(0).getReg() != Base ||
+        End->getOperand(1).getReg() != Base || End->getOperand(1).isUndef())
+      continue;
+
+    // Keep each load at its original position, including its memory metadata.
+    for (MachineInstr *Load : Loads) {
+      bool Last = Load == Loads.back();
+      auto MIB = BuildMI(MBB, Load, Load->getDebugLoc(),
+                         TII.get(Last ? AVM::LD8U : AVM::F7LD8U_POST));
+      MIB.add(Load->getOperand(0));
+      if (!Last) {
+        MIB->getOperand(0).setIsEarlyClobber();
+        MIB.addDef(Base);
+      }
+      MIB.addReg(Base).cloneMemRefs(*Load).setMIFlags(Load->getFlags());
+      Load->eraseFromParent();
+    }
+    if (Adjustment) {
+      End->setDesc(TII.get(AVM::ADDIS8));
+      End->addOperand(MachineOperand::CreateImm(Adjustment));
+      It = std::next(End);
+    } else {
+      It = MBB.erase(End);
+    }
     Changed = true;
   }
   return Changed;
@@ -799,6 +889,7 @@ public:
       Changed |= forwardCompareCopies(MBB, TII);
       Changed |= retargetImmediateCopies(MBB, TII);
       Changed |= materializeBitwiseConstantsInUpperRegisters(MBB, TII);
+      Changed |= foldByteWindows(MBB, TII);
     }
     // The range analysis is valid only for the original CFG.
     Changed |= optimizeReturnSelect(MF, TII);
