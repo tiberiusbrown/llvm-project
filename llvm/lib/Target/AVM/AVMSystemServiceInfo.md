@@ -1242,7 +1242,7 @@ should be needed in:
 llvm/lib/Target/AVM/AVMSystemServiceRegions.cpp
 llvm/lib/Target/AVM/AVMExpandSystemServices.cpp
 llvm/lib/Target/AVM/AVMRegisterInfo.cpp
-llvm/lib/Target/AVM/AVMISelDAGToDAG.cpp
+llvm/lib/Target/AVM/AVMISelServices.cpp
 llvm/lib/Target/AVM/AVMMCInstLower.cpp
 llvm/lib/Target/AVM/AVMSystemServiceInfo.h
 ```

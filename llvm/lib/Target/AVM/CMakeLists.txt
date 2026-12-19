@@ -1,8 +1,6 @@
 add_llvm_component_group(AVM)
 
-# The MC sublibraries include generated target descriptions from this target
-# directory. `add_llvm_target` used to supply these inherited include paths;
-# retain them now that AVM is intentionally not a code-generation target.
+# The selector and MC sublibraries share the generated AVM descriptions.
 include_directories(BEFORE
   ${CMAKE_CURRENT_BINARY_DIR}
   ${CMAKE_CURRENT_SOURCE_DIR})
@@ -18,40 +16,47 @@ add_public_tablegen_target(AVMCommonTableGen)
 add_llvm_target(AVMCodeGen
   AVMAddressReuse.cpp
   AVMAggregateArguments.cpp
-  AVMAtomicLibcalls.cpp
-  AVMStackObjectAlignment.cpp
   AVMAggregateReturns.cpp
+  AVMArithmeticLowering.cpp
   AVMAsmPrinter.cpp
+  AVMAtomicLibcalls.cpp
   AVMBranchPolarity.cpp
   AVMBytePHIs.cpp
+  AVMCallLowering.cpp
   AVMCanonicalizeBooleans.cpp
+  AVMCompareLowering.cpp
   AVMConstantInitializers.cpp
   AVMCostModel.cpp
-  AVMExpandSystemServices.cpp
-  AVMExpandPseudoInsts.cpp
   AVMExitValues.cpp
-  AVMFixedFloatRegs.cpp
+  AVMExpandPseudoInsts.cpp
+  AVMExpandSystemServices.cpp
   AVMFinalControlFlow.cpp
+  AVMFixedFloatRegs.cpp
   AVMFrameLowering.cpp
+  AVMISelAddressing.cpp
+  AVMISelArithmetic.cpp
   AVMISelDAGToDAG.cpp
   AVMISelLowering.cpp
-  AVMInstrInfo.cpp
+  AVMISelMemory.cpp
+  AVMISelServices.cpp
   AVMInlineAsmStack.cpp
+  AVMInstrInfo.cpp
   AVMLatePeephole.cpp
   AVMLateSelect.cpp
   AVMLateValues.cpp
   AVMLoopStrengthReduce.cpp
-  AVMMachineFunctionInfo.cpp
   AVMMCInstLower.cpp
-  AVMProgramMemoryWidening.cpp
+  AVMMachineFunctionInfo.cpp
   AVMPrivateSpillCleanup.cpp
+  AVMProgramMemoryWidening.cpp
   AVMRegisterInfo.cpp
   AVMRegisterRange.cpp
   AVMSelectionDAGInfo.cpp
+  AVMStackObjectAlignment.cpp
   AVMStackTargets.cpp
+  AVMSubtarget.cpp
   AVMSystemServiceInfo.cpp
   AVMSystemServiceRegions.cpp
-  AVMSubtarget.cpp
   AVMTailDuplication.cpp
   AVMTargetMachine.cpp
   AVMTargetObjectFile.cpp
