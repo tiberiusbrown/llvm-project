@@ -13,6 +13,7 @@
 #include "llvm/IR/PatternMatch.h"
 #include "llvm/InitializePasses.h"
 #include "llvm/Pass.h"
+#include "llvm/Support/MathExtras.h"
 
 using namespace llvm;
 using namespace llvm::PatternMatch;
@@ -67,6 +68,53 @@ static bool narrowShiftedClamp(TruncInst &Trunc) {
   return true;
 }
 
+// InstCombine shares the quotient and reconstructs the remainder using a
+// multiply. For D = 2^K + 1, Q + (X - Q*D) = X - (Q << K). A native shift
+// replaces both a multiply and its constant register. Require the entire
+// reconstruction to disappear and retain the original (possibly frozen) X.
+static bool foldDivRemSum(BinaryOperator &Quotient) {
+  auto *Divisor = dyn_cast<ConstantInt>(Quotient.getOperand(1));
+  if (!Divisor || !Quotient.hasNUses(2))
+    return false;
+  unsigned D = Divisor->getZExtValue();
+  if (D < 3 || !isPowerOf2_32(D - 1))
+    return false;
+
+  Value *X = Quotient.getOperand(0);
+  BinaryOperator *Sum = nullptr, *Product = nullptr;
+  for (User *U : Quotient.users()) {
+    if (auto *Op = dyn_cast<BinaryOperator>(U)) {
+      if (Op->getOpcode() == Instruction::Add)
+        Sum = Op;
+      if (Op->getOpcode() == Instruction::Mul)
+        Product = Op;
+    }
+  }
+  if (!Sum || !Product || !Product->hasOneUse())
+    return false;
+  auto *Rem = dyn_cast<BinaryOperator>(*Product->user_begin());
+  if (!Rem || !Rem->hasOneUse() ||
+      !match(Sum, m_c_Add(m_Specific(&Quotient), m_Specific(Rem))))
+    return false;
+
+  if (match(Rem, m_Sub(m_Specific(X), m_Specific(Product)))) {
+    if (!match(Product, m_c_Mul(m_Specific(&Quotient), m_SpecificInt(D))))
+      return false;
+  } else if (!match(Rem, m_c_Add(m_Specific(X), m_Specific(Product))) ||
+             !match(Product, m_c_Mul(m_Specific(&Quotient),
+                                     m_SpecificInt(uint16_t(-D))))) {
+    return false;
+  }
+
+  IRBuilder<> B(Sum);
+  Value *Scaled = B.CreateShl(&Quotient, Log2_32(D - 1));
+  Sum->replaceAllUsesWith(B.CreateSub(X, Scaled));
+  Sum->eraseFromParent();
+  Rem->eraseFromParent();
+  Product->eraseFromParent();
+  return true;
+}
+
 class AVMIntegerCombine final : public FunctionPass {
 public:
   static char ID;
@@ -80,12 +128,18 @@ public:
     if (skipFunction(F))
       return false;
     SmallVector<TruncInst *, 8> Truncs;
+    SmallVector<BinaryOperator *, 4> Quotients;
     for (Instruction &I : instructions(F))
       if (auto *T = dyn_cast<TruncInst>(&I))
         Truncs.push_back(T);
+      else if (I.getOpcode() == Instruction::UDiv &&
+               I.getType()->isIntegerTy(16))
+        Quotients.push_back(cast<BinaryOperator>(&I));
     bool Changed = false;
     for (TruncInst *T : Truncs)
       Changed |= narrowShiftedClamp(*T);
+    for (BinaryOperator *Q : Quotients)
+      Changed |= foldDivRemSum(*Q);
     return Changed;
   }
 };
