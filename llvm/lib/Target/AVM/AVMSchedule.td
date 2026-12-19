@@ -116,9 +116,9 @@ let SchedModel = AVMInterpreterModel in {
                                  CMOV_SLT, CMOV_SGE, ADD_RR, SUB_RR, INC16,
                                  DEC16, LSL16_1, LSR16_1, ASR16_1, NOT16, TST8,
                                  LDSP16_COMPACT, STSP16_COMPACT, MOV32_F2)>;
-  def : InstRW<[AVMW37], (instrs BSWAP16, SEXT8, NEG16, F3ST8, MULU8W, MULS8W,
+  def : InstRW<[AVMW37], (instrs SEXT8, NEG16, F3ST8, MULU8W, MULS8W,
                                  MULSU8W)>;
-  def : InstRW<[AVMW38], (instrs ADD32, SUB32, LSR32_1, MUL8, F6ST8_POST, FNEG,
+  def : InstRW<[AVMW38], (instrs ADD32, SUB32, LSR32_1, MUL8, FNEG,
                                  FABS, CMP_RR, TST16)>;
   def : InstRW<[AVMW39], (instrs F5ST16)>;
   def : InstRW<[AVMW40], (instrs F7ST16_POST)>;
@@ -127,22 +127,22 @@ let SchedModel = AVMInterpreterModel in {
   def : InstRW<[AVMW42], (instrs SHL16V, LSR16V, ASR16V)>;
   def : InstRW<[AVMW43], (instrs F5LD8U, F7LD8U_POST)>;
   def : InstRW<[AVMW44], (instrs F5LD16)>;
-  def : InstRW<[AVMW46], (instrs MUL16, F7LD16_POST)>;
+  def : InstRW<[AVMW46], (instrs BSWAP16, F7LD16_POST)>;
   def : InstRW<[AVMW47], (instrs LSL16I, LSR16I, ASR16I)>;
   def : InstRW<[AVMW48], (instrs SWAP8, GETSP)>;
   def : InstRW<[AVMW49], (instrs AND_RR)>;
   def : InstRW<[AVMW50], (instrs OR_RR)>;
   def : InstRW<[AVMW51], (instrs BREQ16, BRNE16, BRULT16, BRUGE16, BRSLT16,
                                  BRSGE16, LDI16, XOR_RR)>;
-  def : InstRW<[AVMW53], (instrs COLDLDI8)>;
+  def : InstRW<[AVMW53], (instrs COLDLDI8, F6ST8_POST)>;
   def : InstRW<[AVMW54], (instrs DPST8, COLDADDIS8, LDM8U_PAGED, LDSP16,
                                  STSP16, TESTAND8, TESTAND16, LEASP_INDEX)>;
   def : InstRW<[AVMW55], (instrs SETSP, DPST16, COLDCMPIS8, STM8_PAGED,
                                  LDM16_PAGED, ADD3)>;
-  def : InstRW<[AVMW56], (instrs DPLD8U)>;
+  def : InstRW<[AVMW56], (instrs DPLD8U, MUL16, LDSP8U_COMPACT)>;
   def : InstRW<[AVMW57], (instrs DPLD16, STM16_PAGED)>;
   def : InstRW<[AVMW58], (instrs BOOL)>;
-  def : InstRW<[AVMW60], (instrs LDSP8U_COMPACT, LEASP, STSP8)>;
+  def : InstRW<[AVMW60], (instrs LEASP, STSP8)>;
   def : InstRW<[AVMW62], (instrs LDSP8U)>;
   def : InstRW<[AVMW64], (instrs LDSP8S)>;
   def : InstRW<[AVMW66], (instrs ASR32_1, ENTER, LDSP32)>;

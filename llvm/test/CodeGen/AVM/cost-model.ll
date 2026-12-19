@@ -240,7 +240,7 @@ define void @helper_and_cast_costs(i32 %a, i32 %b, i64 %wide0, i64 %wide1,
 define void @normalization_and_misc_costs(ptr addrspace(1) %left,
                                           ptr addrspace(1) %right, i16 %word) {
 ; CHECK-LABEL: Cost Model: Found an estimated cost of 9 for instruction: %cmp = icmp ult ptr addrspace(1) %left, %right
-; CHECK:       Cost Model: Found an estimated cost of 2 for instruction: %swap = call{{.*}} i16 @llvm.bswap.i16
+; CHECK:       Cost Model: Found an estimated cost of 3 for instruction: %swap = call{{.*}} i16 @llvm.bswap.i16
 ; SIZE-LABEL: Cost Model: Found an estimated cost of 7 for instruction: %cmp = icmp ult ptr addrspace(1) %left, %right
 ; SIZE:       Cost Model: Found an estimated cost of 2 for instruction: %swap = call{{.*}} i16 @llvm.bswap.i16
   %cmp = icmp ult ptr addrspace(1) %left, %right

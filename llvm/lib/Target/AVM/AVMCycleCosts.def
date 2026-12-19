@@ -13,7 +13,9 @@
 //   File:       bench/reference/cycles_instruction.txt
 //   SHA256 (LF): b2a1762f4446ed44ae5b330deaef754f953d17473956077722c8aa0f68727f79
 //
-// Calibrated 2026-11-25, RelWithDebInfo, ATmega32U4 interpreter.
+// Original calibration 2026-11-25, RelWithDebInfo, ATmega32U4 interpreter.
+// Runtime 7 additions and F3, F6 and FE updates, 2026-12-18.
+// SHA256 (LF): 2bdad87998e483ff8f4503f9901341d826f81d7a0b49cbaf9aa68fbee942ea82
 // Fixed, branch and shift costs use the corresponding instruction benchmarks.
 // FlashLd* entries use the AS0 window measurements. FAbs uses
 // the conservative 38-cycle q0/q1 cost (q2/q3 take 35). Float Typical values
@@ -81,7 +83,7 @@ AVM_FIXED_COST(ZExt8Upper, 17)
 AVM_FIXED_COST(ZExt8, 35)
 AVM_FIXED_COST(SExt8, 37)
 AVM_FIXED_COST(Swap8, 48)
-AVM_FIXED_COST(BSwap16, 37)
+AVM_FIXED_COST(BSwap16, 46)
 AVM_FIXED_COST(Bool, 58)
 AVM_FIXED_COST(Push16, 19)
 AVM_FIXED_COST(Pop16, 18)
@@ -121,7 +123,7 @@ AVM_FIXED_COST(Mul8, 38)
 AVM_FIXED_COST(MulU8W, 37)
 AVM_FIXED_COST(MulS8W, 37)
 AVM_FIXED_COST(MulSU8W, 37)
-AVM_FIXED_COST(Mul16, 46)
+AVM_FIXED_COST(Mul16, 56)
 AVM_FIXED_COST(FNeg, 38)
 AVM_FIXED_COST(FAbs, 38)
 AVM_FIXED_COST(CmpUpper, 18)
@@ -149,7 +151,7 @@ AVM_FIXED_COST(Ld16Dense, 44)
 AVM_FIXED_COST(St16Dense, 39)
 AVM_FIXED_COST(Ld8UPostIncDense, 43)
 AVM_FIXED_COST(Ld16PostIncDense, 46)
-AVM_FIXED_COST(St8PostIncDense, 38)
+AVM_FIXED_COST(St8PostIncDense, 53)
 AVM_FIXED_COST(St16PostIncDense, 40)
 AVM_FIXED_COST(Ld8UDisplaced, 56)
 AVM_FIXED_COST(Ld16Displaced, 57)
@@ -159,7 +161,7 @@ AVM_FIXED_COST(Ld8UPostIncGeneral, 78)
 AVM_FIXED_COST(Ld16PostIncGeneral, 79)
 AVM_FIXED_COST(St8PostIncGeneral, 73)
 AVM_FIXED_COST(St16PostIncGeneral, 74)
-AVM_FIXED_COST(LdSp8UShort, 60)
+AVM_FIXED_COST(LdSp8UShort, 56)
 AVM_FIXED_COST(StSp8Short, 35)
 AVM_FIXED_COST(LdSp16Tiny, 18)
 AVM_FIXED_COST(StSp16Tiny, 18)
