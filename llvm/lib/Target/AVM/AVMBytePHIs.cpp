@@ -73,6 +73,48 @@ isUnprofitableOuterInduction(PHINode *PN,
   return false;
 }
 
+// Shifting a byte mask through a loop normally requires an AND after every
+// word shift, keeping another mask live in a register. Zero-extend the seed
+// once instead. Every logical right shift then preserves the zero high byte,
+// even if the original seed was not produced by a byte load.
+static bool promoteShiftMask(PHINode &PN, BasicBlock *Preheader,
+                             BasicBlock *Latch) {
+  if (!PN.getType()->isIntegerTy(8) || PN.getNumIncomingValues() != 2)
+    return false;
+  auto *Shift = dyn_cast<BinaryOperator>(PN.getIncomingValueForBlock(Latch));
+  if (!Shift || Shift->getOpcode() != Instruction::LShr ||
+      Shift->getOperand(0) != &PN)
+    return false;
+  auto *Count = dyn_cast<ConstantInt>(Shift->getOperand(1));
+  if (!Count || Count->isZero() || Count->uge(8))
+    return false;
+  // Keep the optimization local to masks that control the loop. Promoting
+  // several recurrences combined into one exit test can increase spills.
+  auto *Branch = dyn_cast<CondBrInst>(Latch->getTerminator());
+  auto *Test = Branch ? dyn_cast<ICmpInst>(Branch->getCondition()) : nullptr;
+  if (!Test || !Test->isEquality() || Test->getOperand(0) != Shift ||
+      Test->getOperand(1) != ConstantInt::get(PN.getType(), 0))
+    return false;
+  Value *Seed = PN.getIncomingValueForBlock(Preheader);
+  if (Seed == Preheader->getTerminator())
+    return false;
+
+  IRBuilder<> B(Preheader->getTerminator());
+  Value *Start = B.CreateZExt(Seed, B.getInt16Ty());
+  B.SetInsertPoint(&PN);
+  PHINode *Mask = B.CreatePHI(B.getInt16Ty(), 2, PN.getName() + ".word");
+  Mask->addIncoming(Start, Preheader);
+  B.SetInsertPoint(Shift);
+  Value *Next = B.CreateLShr(Mask, Count->getZExtValue());
+  Mask->addIncoming(Next, Latch);
+  Shift->replaceAllUsesWith(B.CreateTrunc(Next, PN.getType()));
+  Shift->eraseFromParent();
+  B.SetInsertPoint(PN.getParent()->getFirstInsertionPt());
+  PN.replaceAllUsesWith(B.CreateTrunc(Mask, PN.getType()));
+  PN.eraseFromParent();
+  return true;
+}
+
 class AVMBytePHIs : public FunctionPass {
 public:
   static char ID;
@@ -92,6 +134,22 @@ public:
 
     auto &SE = getAnalysis<ScalarEvolutionWrapperPass>().getSE();
     auto &LI = getAnalysis<LoopInfoWrapperPass>().getLoopInfo();
+    bool Changed = promoteByteWebs(F, LI, SE);
+    for (Loop *L : LI.getLoopsInPreorder()) {
+      BasicBlock *Header = L->getHeader();
+      BasicBlock *Preheader = L->getLoopPreheader();
+      BasicBlock *Latch = L->getLoopLatch();
+      if (!Preheader || !Latch ||
+          Header->getFirstInsertionPt() == Header->end())
+        continue;
+      for (PHINode &PN : make_early_inc_range(Header->phis()))
+        Changed |= promoteShiftMask(PN, Preheader, Latch);
+    }
+    return Changed;
+  }
+
+private:
+  static bool promoteByteWebs(Function &F, LoopInfo &LI, ScalarEvolution &SE) {
     SmallVector<Instruction *, 16> Values;
     SmallPtrSet<Instruction *, 16> Candidates;
     DenseMap<BinaryOperator *, ConstantInt *> Decrements;
