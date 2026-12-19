@@ -100,8 +100,9 @@ let SchedModel = AVMInterpreterModel in {
   // Branches use not-taken costs; variable shifts use count zero,
   // immediate shifts count one. Operand-sensitive forms use their
   // existing representative encoding; AVMInstrInfo refines actual operands.
-  def : InstRW<[AVMW17], (instrs MOV, ADD, SUB, AND, OR, XOR, COPY)>;
-  def : InstRW<[AVMW18], (instrs CMP, ST8, ST16, POP16)>;
+  def : InstRW<[AVMW17], (instrs MOV, ADD, SUB, AND, OR, XOR, COPY, ZEXT8_SHORT)>;
+  def : InstRW<[AVMW18], (instrs CMP, ST8, ST16, POP16, TST8_SHORT,
+                                 LDSP16_SHORT, STSP16_SHORT)>;
   def : InstRW<[AVMW19], (instrs PUSH16)>;
   def : InstRW<[AVMW20], (instrs LD8U)>;
   def : InstRW<[AVMW21], (instrs LD16)>;

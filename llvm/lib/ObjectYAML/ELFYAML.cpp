@@ -14,6 +14,7 @@
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/BinaryFormat/AVM.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Support/ARMEHABI.h"
 #include "llvm/Support/Casting.h"
@@ -266,6 +267,7 @@ void ScalarBitSetTraits<ELFYAML::ELF_EF>::bitset(IO &IO,
     IO.maskedBitSetCase(Value, "EF_AVM_ABI_V1", ELF::EF_AVM_ABI_V1, UINT32_MAX);
     IO.maskedBitSetCase(Value, "EF_AVM_ABI_V2", ELF::EF_AVM_ABI_V2, UINT32_MAX);
     IO.maskedBitSetCase(Value, "EF_AVM_ABI_V3", ELF::EF_AVM_ABI_V3, UINT32_MAX);
+    IO.maskedBitSetCase(Value, "EF_AVM_ABI_V4", ELF::EF_AVM_ABI_V4, UINT32_MAX);
     break;
   case ELF::EM_ARM:
     BCase(EF_ARM_SOFT_FLOAT);

@@ -31,7 +31,7 @@
 
 # HDR: Format: elf32-avm
 # HDR: Arch: avm
-# HDR: Flags [ (0x3)
+# HDR: Flags [ (0x4)
 # HDR: Name: .text
 # HDR: Name: .data
 # DATA: Contents of section .text:

@@ -19,7 +19,7 @@ text_symbol:
 .progptr text_symbol
 
 # CHECK: Arch: avm
-# CHECK: Flags [ (0x3)
+# CHECK: Flags [ (0x4)
 # CHECK: Name: .text
 # CHECK: Flags [ (0x10000006)
 # CHECK:   SHF_ALLOC

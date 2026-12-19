@@ -12,9 +12,12 @@ st8 [r5+0], r1
 st16 [r5+0], r7
 st16 [r5+0], r1
 
-# Lower address registers and nonzero displacements retain their form.
+# Lower address registers, nonzero displacements, and stores through the
+# source register retain their displaced encoding.
 ld8u r7, [r1+0]
 ld8u r7, [r5+1]
+st8 [r5+(1-1)], r5
+st16 [r7+0], r7
 
 # ASM: ld8u{{.*}}r7, [r5]{{.*}}encoding: [0x4d]
 # ASM-NEXT: ld8u{{.*}}r1, [r5]{{.*}}encoding: [0xf5,0x35]
@@ -26,6 +29,8 @@ ld8u r7, [r5+1]
 # ASM-NEXT: st16{{.*}}[r5], r1{{.*}}encoding: [0xf5,0x55]
 # ASM: ld8u{{.*}}r7, [r1+0]{{.*}}encoding: [0xed,0xe2,0x20]
 # ASM-NEXT: ld8u{{.*}}r7, [r5+1]{{.*}}encoding: [0xed,0xea,0x21]
+# ASM-NEXT: st8{{.*}}[r5+0], r5{{.*}}encoding: [0xee,0xaa,0x20]
+# ASM-NEXT: st16{{.*}}[r7+0], r7{{.*}}encoding: [0xee,0xfe,0x20]
 
 # OBJ: 0: 4d{{ *}}ld8u{{.*}}r7, [r5]
 # OBJ-NEXT: 1: f5 35{{ *}}ld8u{{.*}}r1, [r5]
@@ -37,3 +42,5 @@ ld8u r7, [r5+1]
 # OBJ-NEXT: a: f5 55{{ *}}st16{{.*}}[r5], r1
 # OBJ-NEXT: c: ed e2 20{{ *}}ld8u{{.*}}r7, [r1+0]
 # OBJ-NEXT: f: ed ea 21{{ *}}ld8u{{.*}}r7, [r5+1]
+# OBJ-NEXT: 12: ee aa 20{{ *}}st8{{.*}}[r5+0], r5
+# OBJ-NEXT: 15: ee fe 20{{ *}}st16{{.*}}[r7+0], r7

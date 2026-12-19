@@ -38,7 +38,7 @@ jmpp q0
 # CHECK: stsp8{{[ \t]+}}[sp+5], r7{{.*}}encoding: [0xf1,0x47]
 # CHECK: mulu8.w{{[ \t]+}}r4, r7{{.*}}encoding: [0xf3,0x13]
 # CHECK: lsl16i{{[ \t]+}}r5, 8{{.*}}encoding: [0xfa,0x48]
-# CHECK: zext8{{[ \t]+}}r4{{.*}}encoding: [0xf1,0x74]
+# CHECK: zext8{{[ \t]+}}r4{{.*}}encoding: [0x90]
 # CHECK: swap8{{[ \t]+}}r7{{.*}}encoding: [0xf1,0x7f]
 # CHECK: mov{{[ \t]+}}r6, r5{{.*}}encoding: [0x09]
 # CHECK: mov{{[ \t]+}}r2, r5{{.*}}encoding: [0xf1,0x15]

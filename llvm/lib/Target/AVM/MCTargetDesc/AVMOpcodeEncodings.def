@@ -17,6 +17,12 @@
 #ifndef AVM_COMPACT_MATRIX
 #define AVM_COMPACT_MATRIX(Opcode, Base)
 #endif
+#ifndef AVM_COMPACT_DIAGONAL_UNARY
+#define AVM_COMPACT_DIAGONAL_UNARY(Opcode, Base)
+#endif
+#ifndef AVM_COMPACT_DIAGONAL_STACK
+#define AVM_COMPACT_DIAGONAL_STACK(Opcode, BaseZero, BaseTwo, IsStore)
+#endif
 #ifndef AVM_FULL_UNARY
 #define AVM_FULL_UNARY(Opcode, Prefix, Base)
 #endif
@@ -74,6 +80,12 @@ AVM_COMPACT_MATRIX(AND, 0x80)
 AVM_COMPACT_MATRIX(OR, 0x90)
 AVM_COMPACT_MATRIX(XOR, 0xa0)
 
+// Same-register slots reclaimed from the compact matrices.
+AVM_COMPACT_DIAGONAL_UNARY(TST8_SHORT, 0x80)
+AVM_COMPACT_DIAGONAL_UNARY(ZEXT8_SHORT, 0x90)
+AVM_COMPACT_DIAGONAL_STACK(LDSP16_SHORT, 0x20, 0x30, false)
+AVM_COMPACT_DIAGONAL_STACK(STSP16_SHORT, 0x50, 0x70, true)
+
 // Two-byte instructions with a single full register in the low three bits.
 AVM_FULL_UNARY(ZEXT8, 0xf1, 0x70)
 AVM_FULL_UNARY(SWAP8, 0xf1, 0x78)
@@ -95,4 +107,6 @@ AVM_FULL_UNARY(NEG16, 0xf6, 0x48)
 #undef AVM_PROGRAM_LOAD
 #undef AVM_ABSOLUTE_DATA
 #undef AVM_COMPACT_MATRIX
+#undef AVM_COMPACT_DIAGONAL_UNARY
+#undef AVM_COMPACT_DIAGONAL_STACK
 #undef AVM_FULL_UNARY

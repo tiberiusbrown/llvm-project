@@ -54,8 +54,8 @@ flash_ptr embedded_null(void) {
 // LINK: Name: file_scope
 // LINK: Value: 0x100
 // LINK: Name: flash_table
-// LINK: Value: 0x51C
+// LINK: Value: 0x51A
 // LINK-DATA: Contents of section .data:
-// LINK-DATA-NEXT: 0100 16050016 05001605 00000b16 05001605
+// LINK-DATA-NEXT: 0100 14050014 05001405 00000b14 05001405
 // LINK-DATA: Contents of section .rodata:
-// LINK-DATA-NEXT: 0516 48656c6c 6f001605 0048656c 6c6f0000
+// LINK-DATA-NEXT: 0514 48656c6c 6f001405 0048656c 6c6f0000

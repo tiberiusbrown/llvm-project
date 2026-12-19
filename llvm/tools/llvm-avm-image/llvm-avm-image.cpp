@@ -1709,9 +1709,7 @@ static Error packageELF(StringRef InputName, StringRef DefaultInterpreter) {
     return bad(Twine("'") + InputName + "' must be ELFCLASS32 and ELFDATA2LSB");
   if (H.e_type != ELF::ET_EXEC || H.e_version != ELF::EV_CURRENT)
     return bad(Twine("'") + InputName + "' must be a linked AVM ET_EXEC");
-  // V2 and V3 executables use the same interpreter and image format.
-  if (H.e_machine != ELF::EM_AVM ||
-      (H.e_flags != ELF::EF_AVM_ABI_V2 && H.e_flags != ELF::EF_AVM_ABI_V3))
+  if (H.e_machine != ELF::EM_AVM || H.e_flags != ELF::EF_AVM_ABI_V4)
     return bad(Twine("'") + InputName + "' has unsupported AVM ELF identity");
   Expected<uint32_t> PhNum = ELF.getPhNum();
   if (!PhNum)

@@ -135,12 +135,11 @@ public:
       }
       uint32_t flags =
           cast<ObjFile<ELF32LE>>(file)->getObj().getHeader().e_flags;
-      // V2 uses incompatible C++ member pointers and record arguments.
-      if (flags != EF_AVM_ABI_V3)
+      if (flags != EF_AVM_ABI_V4)
         ErrAlways(ctx) << file << ": incompatible AVM ABI flags: 0x"
                        << utohexstr(flags);
     }
-    return EF_AVM_ABI_V3;
+    return EF_AVM_ABI_V4;
   }
 
   unsigned getRelocSize(RelType type) const override {

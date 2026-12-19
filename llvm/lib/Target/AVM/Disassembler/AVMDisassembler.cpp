@@ -131,6 +131,30 @@ class AVMDisassembler final : public MCDisassembler {
     }
   }
 
+  static bool decodeCompactDiagonal(MCInst &MI, unsigned Family,
+                                    MCRegister Reg) {
+    switch (Family) {
+#define AVM_COMPACT_DIAGONAL_UNARY(Opcode, Base)                               \
+  case Base:                                                                   \
+    MI.setOpcode(AVM::Opcode);                                                 \
+    MI.addOperand(MCOperand::createReg(Reg));                                  \
+    return true;
+#define AVM_COMPACT_DIAGONAL_STACK(Opcode, BaseZero, BaseTwo, IsStore)         \
+  case BaseZero:                                                               \
+  case BaseTwo: {                                                              \
+    MI.setOpcode(AVM::Opcode);                                                 \
+    const MCOperand Register = MCOperand::createReg(Reg);                      \
+    const MCOperand Offset = MCOperand::createImm(Family == BaseZero ? 0 : 2); \
+    MI.addOperand(IsStore ? Offset : Register);                                \
+    MI.addOperand(IsStore ? Register : Offset);                                \
+    return true;                                                               \
+  }
+#include "MCTargetDesc/AVMOpcodeEncodings.def"
+    default:
+      return false;
+    }
+  }
+
   static MCRegister generalPointerRegister(unsigned Index) {
     switch (Index) {
     case 0:
@@ -877,7 +901,14 @@ public:
     }
 
     if (Bytes[0] <= 0xaf) {
-      switch (Bytes[0] & 0xf0) {
+      const unsigned Family = Bytes[0] & 0xf0;
+      const MCRegister First = compactRegister((Bytes[0] >> 2) & 3);
+      const MCRegister Second = compactRegister(Bytes[0] & 3);
+      Size = 1;
+      if (First == Second && decodeCompactDiagonal(MI, Family, First))
+        return Success;
+
+      switch (Family) {
 #define AVM_COMPACT_MATRIX(Opcode, Base)                                       \
   case Base:                                                                   \
     MI.setOpcode(AVM::Opcode);                                                 \
@@ -886,9 +917,8 @@ public:
       default:
         llvm_unreachable("invalid compact register matrix opcode");
       }
-      MI.addOperand(MCOperand::createReg(compactRegister((Bytes[0] >> 2) & 3)));
-      MI.addOperand(MCOperand::createReg(compactRegister(Bytes[0] & 3)));
-      Size = 1;
+      MI.addOperand(MCOperand::createReg(First));
+      MI.addOperand(MCOperand::createReg(Second));
       return Success;
     }
 

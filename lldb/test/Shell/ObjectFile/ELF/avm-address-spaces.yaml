@@ -13,7 +13,7 @@ FileHeader:
   Data: ELFDATA2LSB
   Type: ET_EXEC
   Machine: EM_AVM
-  Flags: [ EF_AVM_ABI_V2 ]
+  Flags: [ EF_AVM_ABI_V4 ]
 Sections:
   - Name: .flash
     Type: SHT_PROGBITS

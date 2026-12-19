@@ -1,4 +1,9 @@
-# RUN: llvm-mc -triple=avm-unknown-arduboyfx --disassemble < %S/Inputs/compact-matrix-00-af.txt | FileCheck %s
+# RUN: llvm-mc -triple=avm-unknown-arduboyfx --disassemble < %S/Inputs/compact-matrix-00-af.txt > %t.s
+# RUN: FileCheck %s < %t.s
+# RUN: llvm-mc -triple=avm-unknown-arduboyfx -filetype=obj %t.s -o %t.o
+# RUN: llvm-objcopy -O binary --only-section=.text %t.o %t.bin
+# RUN: %python -c "import sys; sys.stdout.buffer.write(bytes(range(0xb0)))" > %t.expected
+# RUN: cmp %t.expected %t.bin
 
 # CHECK: nop
 # CHECK: mov	r4, r5
@@ -32,38 +37,38 @@
 # CHECK: add	r7, r5
 # CHECK: add	r7, r6
 # CHECK: add	r7, r7
-# CHECK: sub	r4, r4
+# CHECK: ldsp16	r4, [sp+0]
 # CHECK: sub	r4, r5
 # CHECK: sub	r4, r6
 # CHECK: sub	r4, r7
 # CHECK: sub	r5, r4
-# CHECK: sub	r5, r5
+# CHECK: ldsp16	r5, [sp+0]
 # CHECK: sub	r5, r6
 # CHECK: sub	r5, r7
 # CHECK: sub	r6, r4
 # CHECK: sub	r6, r5
-# CHECK: sub	r6, r6
+# CHECK: ldsp16	r6, [sp+0]
 # CHECK: sub	r6, r7
 # CHECK: sub	r7, r4
 # CHECK: sub	r7, r5
 # CHECK: sub	r7, r6
-# CHECK: sub	r7, r7
-# CHECK: cmp	r4, r4
+# CHECK: ldsp16	r7, [sp+0]
+# CHECK: ldsp16	r4, [sp+2]
 # CHECK: cmp	r4, r5
 # CHECK: cmp	r4, r6
 # CHECK: cmp	r4, r7
 # CHECK: cmp	r5, r4
-# CHECK: cmp	r5, r5
+# CHECK: ldsp16	r5, [sp+2]
 # CHECK: cmp	r5, r6
 # CHECK: cmp	r5, r7
 # CHECK: cmp	r6, r4
 # CHECK: cmp	r6, r5
-# CHECK: cmp	r6, r6
+# CHECK: ldsp16	r6, [sp+2]
 # CHECK: cmp	r6, r7
 # CHECK: cmp	r7, r4
 # CHECK: cmp	r7, r5
 # CHECK: cmp	r7, r6
-# CHECK: cmp	r7, r7
+# CHECK: ldsp16	r7, [sp+2]
 # CHECK: ld8u	r4, [r4]
 # CHECK: ld8u	r4, [r5]
 # CHECK: ld8u	r4, [r6]
@@ -80,22 +85,22 @@
 # CHECK: ld8u	r7, [r5]
 # CHECK: ld8u	r7, [r6]
 # CHECK: ld8u	r7, [r7]
-# CHECK: st8	[r4], r4
+# CHECK: stsp16	[sp+0], r4
 # CHECK: st8	[r4], r5
 # CHECK: st8	[r4], r6
 # CHECK: st8	[r4], r7
 # CHECK: st8	[r5], r4
-# CHECK: st8	[r5], r5
+# CHECK: stsp16	[sp+0], r5
 # CHECK: st8	[r5], r6
 # CHECK: st8	[r5], r7
 # CHECK: st8	[r6], r4
 # CHECK: st8	[r6], r5
-# CHECK: st8	[r6], r6
+# CHECK: stsp16	[sp+0], r6
 # CHECK: st8	[r6], r7
 # CHECK: st8	[r7], r4
 # CHECK: st8	[r7], r5
 # CHECK: st8	[r7], r6
-# CHECK: st8	[r7], r7
+# CHECK: stsp16	[sp+0], r7
 # CHECK: ld16	r4, [r4]
 # CHECK: ld16	r4, [r5]
 # CHECK: ld16	r4, [r6]
@@ -112,54 +117,54 @@
 # CHECK: ld16	r7, [r5]
 # CHECK: ld16	r7, [r6]
 # CHECK: ld16	r7, [r7]
-# CHECK: st16	[r4], r4
+# CHECK: stsp16	[sp+2], r4
 # CHECK: st16	[r4], r5
 # CHECK: st16	[r4], r6
 # CHECK: st16	[r4], r7
 # CHECK: st16	[r5], r4
-# CHECK: st16	[r5], r5
+# CHECK: stsp16	[sp+2], r5
 # CHECK: st16	[r5], r6
 # CHECK: st16	[r5], r7
 # CHECK: st16	[r6], r4
 # CHECK: st16	[r6], r5
-# CHECK: st16	[r6], r6
+# CHECK: stsp16	[sp+2], r6
 # CHECK: st16	[r6], r7
 # CHECK: st16	[r7], r4
 # CHECK: st16	[r7], r5
 # CHECK: st16	[r7], r6
-# CHECK: st16	[r7], r7
-# CHECK: and	r4, r4
+# CHECK: stsp16	[sp+2], r7
+# CHECK: tst8	r4
 # CHECK: and	r4, r5
 # CHECK: and	r4, r6
 # CHECK: and	r4, r7
 # CHECK: and	r5, r4
-# CHECK: and	r5, r5
+# CHECK: tst8	r5
 # CHECK: and	r5, r6
 # CHECK: and	r5, r7
 # CHECK: and	r6, r4
 # CHECK: and	r6, r5
-# CHECK: and	r6, r6
+# CHECK: tst8	r6
 # CHECK: and	r6, r7
 # CHECK: and	r7, r4
 # CHECK: and	r7, r5
 # CHECK: and	r7, r6
-# CHECK: and	r7, r7
-# CHECK: or	r4, r4
+# CHECK: tst8	r7
+# CHECK: zext8	r4
 # CHECK: or	r4, r5
 # CHECK: or	r4, r6
 # CHECK: or	r4, r7
 # CHECK: or	r5, r4
-# CHECK: or	r5, r5
+# CHECK: zext8	r5
 # CHECK: or	r5, r6
 # CHECK: or	r5, r7
 # CHECK: or	r6, r4
 # CHECK: or	r6, r5
-# CHECK: or	r6, r6
+# CHECK: zext8	r6
 # CHECK: or	r6, r7
 # CHECK: or	r7, r4
 # CHECK: or	r7, r5
 # CHECK: or	r7, r6
-# CHECK: or	r7, r7
+# CHECK: zext8	r7
 # CHECK: xor	r4, r4
 # CHECK: xor	r4, r5
 # CHECK: xor	r4, r6

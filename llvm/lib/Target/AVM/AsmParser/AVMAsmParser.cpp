@@ -1661,7 +1661,7 @@ public:
                                MCStreamer &Out, uint64_t &, bool) override {
     if (!Pending)
       return error(Loc, "internal AVM parser error: no pending instruction");
-    AVM_MC::canonicalizeMemoryInstruction(*Pending);
+    AVM_MC::canonicalizeInstruction(*Pending);
     Out.emitInstruction(*Pending, getSTI());
     Pending.reset();
     return false;

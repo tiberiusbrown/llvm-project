@@ -24,8 +24,6 @@
 #include "llvm/IR/Module.h"
 #include "llvm/MC/MCAsmInfo.h"
 #include "llvm/MC/MCContext.h"
-#include "llvm/MC/MCELFObjectWriter.h"
-#include "llvm/MC/MCELFStreamer.h"
 #include "llvm/MC/MCInst.h"
 #include "llvm/MC/MCSectionELF.h"
 #include "llvm/MC/MCStreamer.h"
@@ -248,21 +246,10 @@ public:
     Metadata *Flag = M.getModuleFlag("avm.abi");
     if (!Flag)
       return;
-    auto *Version = mdconst::dyn_extract<ConstantInt>(Flag);
-    if (Version && Version->getValue() == ELF::EF_AVM_ABI_V3)
-      return;
-    // Preserve the ABI of archived bitcode in object output. A later link
-    // will diagnose it just like any other V2 input. Text assembly has no
-    // version directive and would silently acquire the assembler's ABI.
-    if (Version && Version->getValue() == ELF::EF_AVM_ABI_V2 &&
-        OutStreamer->getAssemblerPtr()) {
-      static_cast<MCELFStreamer &>(*OutStreamer)
-          .getWriter()
-          .setELFHeaderEFlags(ELF::EF_AVM_ABI_V2);
-      return;
-    }
-    OutContext.reportError(SMLoc(),
-                           "incompatible AVM bitcode ABI, recompile the input");
+    const auto *Version = mdconst::dyn_extract<ConstantInt>(Flag);
+    if (!Version || Version->getValue() != ELF::EF_AVM_ABI_V4)
+      OutContext.reportError(
+          SMLoc(), "incompatible AVM bitcode ABI, recompile the input");
   }
 
   void emitFunctionBodyStart() override {
@@ -463,7 +450,7 @@ public:
     AVMMCInstLower Lowering(OutContext, *this);
     MCInst OutMI;
     Lowering.lower(MI, OutMI);
-    AVM_MC::canonicalizeMemoryInstruction(OutMI);
+    AVM_MC::canonicalizeInstruction(OutMI);
     // A frameless CALL followed by RET can become a tail JMP. The zero-size
     // stack marker follows the transfer through final control-flow cleanup.
     bool Tail = PendingStackCall && (MI->getOpcode() == AVM::RELAX_JMP ||

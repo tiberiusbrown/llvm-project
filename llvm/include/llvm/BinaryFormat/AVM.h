@@ -7,8 +7,13 @@
 
 #include <cstdint>
 
+namespace llvm::ELF {
+// The primary opcode matrix introduced in AVM runtime version 7.
+inline constexpr uint32_t EF_AVM_ABI_V4 = 0x00000004;
+} // namespace llvm::ELF
+
 namespace llvm::AVM {
-inline constexpr uint8_t RuntimeVersion = 6;
+inline constexpr uint8_t RuntimeVersion = 7;
 
 // A register pair holds a program address, but the upper byte is padding.
 inline constexpr unsigned ProgramAddressBits = 24;

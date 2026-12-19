@@ -1376,6 +1376,13 @@ def UREM16 : AVMFullDivide16Inst<"urem16 $src1, $src2">;
 def SDIV16 : AVMFullDivide16Inst<"sdiv16 $src1, $src2">;
 def SREM16 : AVMFullDivide16Inst<"srem16 $src1, $src2">;
 def ZEXT8 : AVMUnaryFullRegInst<"zext8 $dst">;
+def ZEXT8_SHORT : AVMInst<"zext8 $dst", 1, (ins AVMCompactSource:$src)> {
+  let OutOperandList = (outs AVMCompactDest:$dst);
+  let Constraints = "$dst = $src";
+}
+def TST8_SHORT : AVMInst<"tst8 $reg", 1, (ins AVMCompactSource:$reg)> {
+  let Defs = [CC];
+}
 def SWAP8 : AVMUnaryFullRegInst<"swap8 $dst">;
 def GETSP : AVMGetSPInst<"getsp $dst">;
 def SETSP : AVMSetSPInst<"setsp $src">;
@@ -1493,6 +1500,10 @@ def LDSP16 : AVMStackLoadInst<"ldsp16 $reg, [sp+$offset]">;
 def STSP16 : AVMStackStoreInst<"stsp16 [sp+$offset], $reg">;
 def LDSP16_COMPACT : AVMCompactStackLoadInst<"ldsp16 $dst, [sp+$offset]">;
 def STSP16_COMPACT : AVMCompactStackStoreInst<"stsp16 [sp+$offset], $reg">;
+let Size = 1 in {
+  def LDSP16_SHORT : AVMCompactStackLoadInst<"ldsp16 $dst, [sp+$offset]">;
+  def STSP16_SHORT : AVMCompactStackStoreInst<"stsp16 [sp+$offset], $reg">;
+}
 def LSL16_1 : AVMF4UnaryFullRegInst<"lsl16.1 $dst">;
 def LSR16_1 : AVMF4UnaryFullRegInst<"lsr16.1 $dst">;
 def ASR16_1 : AVMF4UnaryFullRegInst<"asr16.1 $dst">;

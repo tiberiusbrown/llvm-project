@@ -25,7 +25,9 @@ MCCodeEmitter *createAVMMCCodeEmitter(const MCInstrInfo &, MCContext &);
 std::unique_ptr<MCObjectTargetWriter> createAVMELFObjectWriter(uint8_t OSABI);
 
 namespace AVM_MC {
-void canonicalizeMemoryInstruction(MCInst &Inst);
+// Translate an instruction whose former primary byte has been reassigned.
+bool canonicalizeMatrixDiagonal(MCInst &Inst);
+void canonicalizeInstruction(MCInst &Inst);
 }
 } // namespace llvm
 

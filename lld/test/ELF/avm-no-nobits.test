@@ -10,6 +10,7 @@ FileHeader:
   Data: ELFDATA2LSB
   Type: ET_REL
   Machine: EM_AVM
+  Flags: [ EF_AVM_ABI_V4 ]
 Sections:
   - Name: .bss
     Type: SHT_PROGBITS

@@ -23,12 +23,12 @@
 
 using namespace llvm;
 
-void llvm::AVM_MC::canonicalizeMemoryInstruction(MCInst &Inst) {
-  // Both parsed assembly and lowered machine instructions pass through here.
+static bool isUpperRegister(MCRegister Reg) {
+  return Reg == AVM::R4 || Reg == AVM::R5 || Reg == AVM::R6 || Reg == AVM::R7;
+}
+
+static void canonicalizeMemoryInstruction(MCInst &Inst) {
   // An explicit zero displacement need not pay for the displaced encoding.
-  auto IsUpper = [](unsigned Reg) {
-    return Reg == AVM::R4 || Reg == AVM::R5 || Reg == AVM::R6 || Reg == AVM::R7;
-  };
   auto IsLow = [](unsigned Reg) {
     return Reg == AVM::R0 || Reg == AVM::R1 || Reg == AVM::R2 || Reg == AVM::R3;
   };
@@ -44,24 +44,27 @@ void llvm::AVM_MC::canonicalizeMemoryInstruction(MCInst &Inst) {
         !Inst.getOperand(DataIndex).isReg() ||
         !Inst.getOperand(DispIndex).isImm() ||
         Inst.getOperand(DispIndex).getImm() != 0 ||
-        !IsUpper(Inst.getOperand(AddrIndex).getReg()))
+        !isUpperRegister(Inst.getOperand(AddrIndex).getReg()))
       return;
 
     unsigned DataReg = Inst.getOperand(DataIndex).getReg();
-    if (!IsUpper(DataReg) && !IsLow(DataReg))
+    if (!isUpperRegister(DataReg) && !IsLow(DataReg))
+      return;
+    // The compact self-store slots now encode stack word accesses.
+    if (IsStore && DataReg == Inst.getOperand(AddrIndex).getReg())
       return;
     switch (Opcode) {
     case AVM::DPLD8U:
-      Inst.setOpcode(IsUpper(DataReg) ? AVM::LD8U : AVM::F5LD8U);
+      Inst.setOpcode(isUpperRegister(DataReg) ? AVM::LD8U : AVM::F5LD8U);
       break;
     case AVM::DPLD16:
-      Inst.setOpcode(IsUpper(DataReg) ? AVM::LD16 : AVM::F5LD16);
+      Inst.setOpcode(isUpperRegister(DataReg) ? AVM::LD16 : AVM::F5LD16);
       break;
     case AVM::DPST8:
-      Inst.setOpcode(IsUpper(DataReg) ? AVM::ST8 : AVM::F3ST8);
+      Inst.setOpcode(isUpperRegister(DataReg) ? AVM::ST8 : AVM::F3ST8);
       break;
     case AVM::DPST16:
-      Inst.setOpcode(IsUpper(DataReg) ? AVM::ST16 : AVM::F5ST16);
+      Inst.setOpcode(isUpperRegister(DataReg) ? AVM::ST16 : AVM::F5ST16);
       break;
     }
     Inst.erase(Inst.begin() + DispIndex);
@@ -72,7 +75,7 @@ void llvm::AVM_MC::canonicalizeMemoryInstruction(MCInst &Inst) {
   bool IsPostStore = Opcode == AVM::GPST8_POST || Opcode == AVM::GPST16_POST;
   if ((IsPostLoad || IsPostStore) && Inst.getNumOperands() == 2 &&
       Inst.getOperand(IsPostLoad ? 1 : 0).isReg() &&
-      IsUpper(Inst.getOperand(IsPostLoad ? 1 : 0).getReg())) {
+      isUpperRegister(Inst.getOperand(IsPostLoad ? 1 : 0).getReg())) {
     switch (Opcode) {
     case AVM::GPLD8U_POST:
       Inst.setOpcode(AVM::F7LD8U_POST);
@@ -87,6 +90,71 @@ void llvm::AVM_MC::canonicalizeMemoryInstruction(MCInst &Inst) {
       Inst.setOpcode(AVM::F7ST16_POST);
       break;
     }
+  }
+}
+
+bool llvm::AVM_MC::canonicalizeMatrixDiagonal(MCInst &Inst) {
+  if (Inst.getNumOperands() != 2 || !Inst.getOperand(0).isReg() ||
+      !Inst.getOperand(1).isReg() ||
+      Inst.getOperand(0).getReg() != Inst.getOperand(1).getReg() ||
+      !isUpperRegister(Inst.getOperand(0).getReg()))
+    return false;
+
+  switch (Inst.getOpcode()) {
+  case AVM::SUB:
+    Inst.setOpcode(AVM::XOR);
+    return true;
+  case AVM::CMP:
+    // A self compare sets the same CC bits for any register value.
+    Inst.setOpcode(AVM::CMP_RR);
+    Inst.getOperand(0).setReg(AVM::R0);
+    Inst.getOperand(1).setReg(AVM::R0);
+    return true;
+  case AVM::AND:
+  case AVM::OR:
+    Inst.setOpcode(AVM::MOV);
+    Inst.getOperand(0).setReg(AVM::R4);
+    Inst.getOperand(1).setReg(AVM::R4);
+    return true;
+  case AVM::ST8:
+  case AVM::ST16:
+    Inst.setOpcode(Inst.getOpcode() == AVM::ST8 ? AVM::DPST8 : AVM::DPST16);
+    Inst.insert(Inst.begin() + 1, MCOperand::createImm(0));
+    return true;
+  default:
+    return false;
+  }
+}
+
+void llvm::AVM_MC::canonicalizeInstruction(MCInst &Inst) {
+  canonicalizeMemoryInstruction(Inst);
+  if (canonicalizeMatrixDiagonal(Inst))
+    return;
+
+  const unsigned Opcode = Inst.getOpcode();
+  switch (Opcode) {
+  case AVM::TST8:
+  case AVM::ZEXT8:
+    if (Inst.getNumOperands() == 1 && Inst.getOperand(0).isReg() &&
+        isUpperRegister(Inst.getOperand(0).getReg()))
+      Inst.setOpcode(Opcode == AVM::TST8 ? AVM::TST8_SHORT : AVM::ZEXT8_SHORT);
+    return;
+  case AVM::LDSP16:
+  case AVM::LDSP16_COMPACT:
+  case AVM::STSP16:
+  case AVM::STSP16_COMPACT: {
+    if (Inst.getNumOperands() != 2)
+      return;
+    const bool IsStore = Opcode == AVM::STSP16 || Opcode == AVM::STSP16_COMPACT;
+    const MCOperand &Reg = Inst.getOperand(IsStore ? 1 : 0);
+    const MCOperand &Offset = Inst.getOperand(IsStore ? 0 : 1);
+    if (Reg.isReg() && isUpperRegister(Reg.getReg()) && Offset.isImm() &&
+        (Offset.getImm() == 0 || Offset.getImm() == 2))
+      Inst.setOpcode(IsStore ? AVM::STSP16_SHORT : AVM::LDSP16_SHORT);
+    return;
+  }
+  default:
+    return;
   }
 }
 
@@ -105,7 +173,7 @@ class AVMObjectTargetStreamer final : public MCTargetStreamer {
 public:
   explicit AVMObjectTargetStreamer(MCStreamer &S) : MCTargetStreamer(S) {
     static_cast<MCELFStreamer &>(S).getWriter().setELFHeaderEFlags(
-        ELF::EF_AVM_ABI_V3);
+        ELF::EF_AVM_ABI_V4);
   }
 };
 

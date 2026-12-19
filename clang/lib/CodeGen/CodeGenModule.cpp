@@ -57,6 +57,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/Analysis/TargetLibraryInfo.h"
+#include "llvm/BinaryFormat/AVM.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/IR/AttributeMask.h"
 #include "llvm/IR/CallingConv.h"
@@ -1438,7 +1439,7 @@ void CodeGenModule::Release() {
   }
   if (getTriple().getArch() == llvm::Triple::avm)
     getModule().addModuleFlag(llvm::Module::Error, "avm.abi",
-                              llvm::ELF::EF_AVM_ABI_V3);
+                              llvm::ELF::EF_AVM_ABI_V4);
 
   if (CodeGenOpts.OptimizationLevel > 0 && CodeGenOpts.StrictVTablePointers) {
     // We don't support LTO with 2 with different StrictVTablePointers

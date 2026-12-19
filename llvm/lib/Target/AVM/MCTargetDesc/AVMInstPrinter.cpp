@@ -113,6 +113,7 @@ AVMInstPrinter::getMnemonic(const MCInst &MI) const {
   case AVM::SREM16:
     return {"srem16", 0};
   case AVM::ZEXT8:
+  case AVM::ZEXT8_SHORT:
     return {"zext8", 0};
   case AVM::SWAP8:
     return {"swap8", 0};
@@ -141,6 +142,7 @@ AVMInstPrinter::getMnemonic(const MCInst &MI) const {
   case AVM::NOT16:
     return {"not16", 0};
   case AVM::TST8:
+  case AVM::TST8_SHORT:
     return {"tst8", 0};
   case AVM::INC16:
     return {"inc16", 0};
@@ -335,12 +337,12 @@ AVMInstPrinter::getMnemonic(const MCInst &MI) const {
   case AVM::STSP8_COMPACT:
     return {"stsp8", 0};
   case AVM::LDSP16:
+  case AVM::LDSP16_COMPACT:
+  case AVM::LDSP16_SHORT:
     return {"ldsp16", 0};
   case AVM::STSP16:
-    return {"stsp16", 0};
-  case AVM::LDSP16_COMPACT:
-    return {"ldsp16", 0};
   case AVM::STSP16_COMPACT:
+  case AVM::STSP16_SHORT:
     return {"stsp16", 0};
   case AVM::LDM8U:
   case AVM::LDM8U_PAGED:
@@ -686,6 +688,7 @@ void AVMInstPrinter::printInst(const MCInst *MI, uint64_t, StringRef Annot,
     printFullReg(MI->getOperand(1).getReg(), OS);
     break;
   case AVM::ZEXT8:
+  case AVM::ZEXT8_SHORT:
   case AVM::SWAP8:
   case AVM::GETSP:
   case AVM::SETSP:
@@ -694,6 +697,7 @@ void AVMInstPrinter::printInst(const MCInst *MI, uint64_t, StringRef Annot,
   case AVM::ASR16_1:
   case AVM::NOT16:
   case AVM::TST8:
+  case AVM::TST8_SHORT:
   case AVM::INC16:
   case AVM::DEC16:
   case AVM::BSWAP16:
@@ -735,10 +739,7 @@ void AVMInstPrinter::printInst(const MCInst *MI, uint64_t, StringRef Annot,
     OS << ", [sp+" << formatImm(MI->getOperand(1).getImm()) << ']';
     break;
   case AVM::LDSP16_COMPACT:
-    OS << '\t';
-    printCompactReg(MI->getOperand(0).getReg(), OS);
-    OS << ", [sp+" << formatImm(MI->getOperand(1).getImm()) << ']';
-    break;
+  case AVM::LDSP16_SHORT:
   case AVM::LDSP8U_COMPACT:
     OS << '\t';
     printCompactReg(MI->getOperand(0).getReg(), OS);
@@ -750,9 +751,7 @@ void AVMInstPrinter::printInst(const MCInst *MI, uint64_t, StringRef Annot,
     printFullReg(MI->getOperand(1).getReg(), OS);
     break;
   case AVM::STSP16_COMPACT:
-    OS << "\t[sp+" << formatImm(MI->getOperand(0).getImm()) << "], ";
-    printCompactReg(MI->getOperand(1).getReg(), OS);
-    break;
+  case AVM::STSP16_SHORT:
   case AVM::STSP8_COMPACT:
     OS << "\t[sp+" << formatImm(MI->getOperand(0).getImm()) << "], ";
     printCompactReg(MI->getOperand(1).getReg(), OS);

@@ -570,6 +570,16 @@ bool AVMInstrInfo::isProfitableToIfCvt(MachineBasicBlock &TMBB, unsigned,
          TrueCopies + FalseCopies >= 1 && TrueCopies + FalseCopies <= 2;
 }
 
+// Keep the machine-level size and cost in sync with final MC selection.
+// The stack offset and physical register are both needed to pick a slot.
+static bool isShortStackWord(const MachineInstr &MI, unsigned RegIndex) {
+  const MachineOperand &R = MI.getOperand(RegIndex);
+  const MachineOperand &Offset = MI.getOperand(1 - RegIndex);
+  return R.isReg() && R.getReg().isPhysical() &&
+         AVM::UpperGPR16RegClass.contains(R.getReg()) && Offset.isImm() &&
+         (Offset.getImm() == 0 || Offset.getImm() == 2);
+}
+
 unsigned AVMInstrInfo::getInstSizeInBytes(const MachineInstr &MI) const {
   auto IsUpperReg = [](Register Reg) {
     return Reg.isPhysical() && AVM::UpperGPR16RegClass.contains(Reg);
@@ -679,8 +689,23 @@ unsigned AVMInstrInfo::getInstSizeInBytes(const MachineInstr &MI) const {
     return CompactBinary();
   case AVM::BOOL16_PSEUDO:
     return get(AVM::BOOL).getSize();
-  case AVM::SEXT8_PSEUDO:
+  case AVM::ST8:
+  case AVM::ST16:
+    return MI.getOperand(0).getReg() == MI.getOperand(1).getReg() ? 3 : 1;
+  case AVM::CMP:
+    return MI.getOperand(0).getReg() == MI.getOperand(1).getReg() ? 2 : 1;
+  case AVM::LDSP16:
+  case AVM::LDSP16_COMPACT:
+    return isShortStackWord(MI, 0) ? 1 : MI.getDesc().getSize();
+  case AVM::STSP16:
+  case AVM::STSP16_COMPACT:
+    return isShortStackWord(MI, 1) ? 1 : MI.getDesc().getSize();
+  case AVM::ZEXT8:
+  case AVM::TST8:
+  case AVM::TST8_PSEUDO:
   case AVM::ZEXT8_PSEUDO:
+    return IsUpper(MI.getOperand(0)) ? 1 : 2;
+  case AVM::SEXT8_PSEUDO:
   case AVM::INC16_PSEUDO:
   case AVM::DEC16_PSEUDO:
   case AVM::MUL8_PSEUDO:
@@ -693,7 +718,6 @@ unsigned AVMInstrInfo::getInstSizeInBytes(const MachineInstr &MI) const {
   case AVM::UREM16_PSEUDO:
   case AVM::SDIV16_PSEUDO:
   case AVM::SREM16_PSEUDO:
-  case AVM::TST8_PSEUDO:
   case AVM::TST16_PSEUDO:
   case AVM::CSET_PSEUDO:
   case AVM::CMOV16_PSEUDO:
@@ -1025,8 +1049,11 @@ unsigned AVMInstrInfo::getInstrLatency(const InstrItineraryData *ItinData,
     return Fixed(AVMCostKind::Ldi16Upper);
   case AVM::COLDLDI16:
     return Fixed(AVMCostKind::Ldi16Lower);
+  case AVM::ZEXT8_SHORT:
+    return Fixed(AVMCostKind::ZExt8Upper);
   case AVM::ZEXT8:
-    return Fixed(AVMCostKind::ZExt8);
+    return Fixed(IsUpper(MI.getOperand(0).getReg()) ? AVMCostKind::ZExt8Upper
+                                                   : AVMCostKind::ZExt8);
   case AVM::SEXT8:
     return Fixed(AVMCostKind::SExt8);
   case AVM::SWAP8:
@@ -1122,8 +1149,11 @@ unsigned AVMInstrInfo::getInstrLatency(const InstrItineraryData *ItinData,
     return Fixed(AVMCostKind::CmpIS8Upper);
   case AVM::COLDCMPIS8:
     return Fixed(AVMCostKind::CmpIS8Lower);
+  case AVM::TST8_SHORT:
+    return Fixed(AVMCostKind::Tst8Upper);
   case AVM::TST8:
-    return Fixed(AVMCostKind::Tst8);
+    return Fixed(IsUpper(MI.getOperand(0).getReg()) ? AVMCostKind::Tst8Upper
+                                                   : AVMCostKind::Tst8);
   case AVM::TST16:
     return Fixed(AVMCostKind::Tst16);
   case AVM::CSET_EQ:
@@ -1182,10 +1212,16 @@ unsigned AVMInstrInfo::getInstrLatency(const InstrItineraryData *ItinData,
     return Fixed(AVMCostKind::LdSp8UShort);
   case AVM::STSP8_COMPACT:
     return Fixed(AVMCostKind::StSp8Short);
+  case AVM::LDSP16_SHORT:
+    return Fixed(AVMCostKind::LdSp16Tiny);
   case AVM::LDSP16_COMPACT:
-    return Fixed(AVMCostKind::LdSp16Short);
+    return Fixed(isShortStackWord(MI, 0) ? AVMCostKind::LdSp16Tiny
+                                         : AVMCostKind::LdSp16Short);
+  case AVM::STSP16_SHORT:
+    return Fixed(AVMCostKind::StSp16Tiny);
   case AVM::STSP16_COMPACT:
-    return Fixed(AVMCostKind::StSp16Short);
+    return Fixed(isShortStackWord(MI, 1) ? AVMCostKind::StSp16Tiny
+                                         : AVMCostKind::StSp16Short);
   case AVM::LDSP8U:
     return Fixed(AVMCostKind::LdSp8UCold);
   case AVM::LDSP8S:
@@ -1193,9 +1229,11 @@ unsigned AVMInstrInfo::getInstrLatency(const InstrItineraryData *ItinData,
   case AVM::STSP8:
     return Fixed(AVMCostKind::StSp8Cold);
   case AVM::LDSP16:
-    return Fixed(AVMCostKind::LdSp16Cold);
+    return Fixed(isShortStackWord(MI, 0) ? AVMCostKind::LdSp16Tiny
+                                         : AVMCostKind::LdSp16Cold);
   case AVM::STSP16:
-    return Fixed(AVMCostKind::StSp16Cold);
+    return Fixed(isShortStackWord(MI, 1) ? AVMCostKind::StSp16Tiny
+                                         : AVMCostKind::StSp16Cold);
   case AVM::ABS_LOAD8U_PSEUDO:
     if (MI.getOperand(1).isImm())
       return Fixed(AVMCostKind::Ldm8UPaged);

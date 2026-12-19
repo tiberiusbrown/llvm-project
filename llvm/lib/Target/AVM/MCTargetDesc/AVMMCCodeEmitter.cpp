@@ -685,7 +685,8 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
   }
 
   void emitCompactMatrix(const MCInst &MI, SmallVectorImpl<char> &Out,
-                         unsigned Family) const {
+                         SmallVectorImpl<MCFixup> &Fixups,
+                         const MCSubtargetInfo &STI, unsigned Family) const {
     if (MI.getNumOperands() != 2 || !MI.getOperand(0).isReg() ||
         !MI.getOperand(1).isReg()) {
       error(MI, "expected two compact register operands");
@@ -699,7 +700,35 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
       error(MI, "expected compact register r4-r7");
       return;
     }
+    if (*First == *Second) {
+      MCInst Canonical = MI;
+      if (AVM_MC::canonicalizeMatrixDiagonal(Canonical))
+        return encodeInstruction(Canonical, Out, Fixups, STI);
+    }
     emit8(Out, Family | (*First << 2) | *Second);
+  }
+
+  void emitCompactDiagonalUnary(const MCInst &MI, SmallVectorImpl<char> &Out,
+                                unsigned Base) const {
+    if (MI.getNumOperands() != 1 || !MI.getOperand(0).isReg())
+      return error(MI, "expected one compact register operand");
+    const auto Reg = compactRegIndex(MI.getOperand(0).getReg());
+    if (!Reg)
+      return error(MI, "expected compact register r4-r7");
+    emit8(Out, Base + 5 * *Reg);
+  }
+
+  void emitCompactDiagonalStack(const MCInst &MI, SmallVectorImpl<char> &Out,
+                                unsigned BaseZero, unsigned BaseTwo,
+                                bool IsStore) const {
+    if (MI.getNumOperands() != 2 || !MI.getOperand(IsStore ? 1 : 0).isReg() ||
+        !MI.getOperand(IsStore ? 0 : 1).isImm())
+      return error(MI, "expected compact register and stack offset");
+    const auto Reg = compactRegIndex(MI.getOperand(IsStore ? 1 : 0).getReg());
+    const int64_t Offset = MI.getOperand(IsStore ? 0 : 1).getImm();
+    if (!Reg || (Offset != 0 && Offset != 2))
+      return error(MI, "expected compact register r4-r7 and stack offset 0 or 2");
+    emit8(Out, (Offset == 0 ? BaseZero : BaseTwo) + 5 * *Reg);
   }
 
   void emitF3Store(const MCInst &MI, SmallVectorImpl<char> &Out) const {
@@ -1043,7 +1072,7 @@ public:
 
   void encodeInstruction(const MCInst &MI, SmallVectorImpl<char> &Out,
                          SmallVectorImpl<MCFixup> &Fixups,
-                         const MCSubtargetInfo &) const override {
+                         const MCSubtargetInfo &STI) const override {
     switch (MI.getOpcode()) {
 #define AVM_CONDITION(Name, Inverse, Short, Long, Set, Page, Move)             \
   case AVM::Conditions[AVMCC::Name].Branch8:                                   \
@@ -1082,7 +1111,15 @@ public:
     return;
 #define AVM_COMPACT_MATRIX(Opcode, Base)                                       \
   case AVM::Opcode:                                                            \
-    emitCompactMatrix(MI, Out, Base);                                          \
+    emitCompactMatrix(MI, Out, Fixups, STI, Base);                              \
+    return;
+#define AVM_COMPACT_DIAGONAL_UNARY(Opcode, Base)                                \
+  case AVM::Opcode:                                                            \
+    emitCompactDiagonalUnary(MI, Out, Base);                                    \
+    return;
+#define AVM_COMPACT_DIAGONAL_STACK(Opcode, BaseZero, BaseTwo, IsStore)          \
+  case AVM::Opcode:                                                            \
+    emitCompactDiagonalStack(MI, Out, BaseZero, BaseTwo, IsStore);               \
     return;
 #define AVM_FULL_UNARY(Opcode, Prefix, Base)                                   \
   case AVM::Opcode:                                                            \

@@ -34,7 +34,7 @@ data_object:
 # CHECK: DataEncoding: LittleEndian
 # CHECK: Type: Relocatable
 # CHECK: Machine: EM_AVM (0x4156)
-# CHECK: Flags [ (0x3)
+# CHECK: Flags [ (0x4)
 
 # CHECK: Name: .text
 # CHECK: Type: SHT_PROGBITS

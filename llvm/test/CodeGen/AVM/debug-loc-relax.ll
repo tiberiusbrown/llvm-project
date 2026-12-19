@@ -19,16 +19,16 @@
 ; RELOC-NEXT: 0xF R_AVM_DEBUG24 .text 0x3
 ; RELOC-NEXT: 0x12 R_AVM_DEBUG24 .text 0xD
 ; RELOC-NEXT: 0x18 R_AVM_DEBUG24 .text 0xD
-; RELOC-NEXT: 0x1B R_AVM_DEBUG24 .text 0xF
-; RELOC-NEXT: 0x21 R_AVM_DEBUG24 .text 0x13
-; RELOC-NEXT: 0x24 R_AVM_DEBUG24 .text 0x1A
+; RELOC-NEXT: 0x1B R_AVM_DEBUG24 .text 0xE
+; RELOC-NEXT: 0x21 R_AVM_DEBUG24 .text 0x12
+; RELOC-NEXT: 0x24 R_AVM_DEBUG24 .text 0x19
 
 ; LOC: .debug_loc contents:
 ; LOC-NEXT: 0x00000000:
 ; LOC-NEXT: [0x000000, 0x000003): DW_OP_reg4 R4
 ; LOC-NEXT: [0x000003, 0x00000d): DW_OP_reg0 R0
-; LOC-NEXT: [0x00000d, 0x00000f): DW_OP_reg4 R4
-; LOC-NEXT: [0x000013, 0x00001a): DW_OP_reg0 R0
+; LOC-NEXT: [0x00000d, 0x00000e): DW_OP_reg4 R4
+; LOC-NEXT: [0x000012, 0x000019): DW_OP_reg0 R0
 
 declare void @sink(i8)
 declare void @llvm.dbg.value(metadata, metadata, metadata)

@@ -29,7 +29,7 @@
 
 #--- unsupported.yaml
 --- !ELF
-FileHeader: {Class: ELFCLASS32, Data: ELFDATA2LSB, Type: ET_REL, Machine: EM_AVM}
+FileHeader: {Class: ELFCLASS32, Data: ELFDATA2LSB, Type: ET_REL, Machine: EM_AVM, Flags: [EF_AVM_ABI_V4]}
 Sections:
   - Name: .text
     Type: SHT_PROGBITS
@@ -46,7 +46,7 @@ Symbols:
 
 #--- truncated.yaml
 --- !ELF
-FileHeader: {Class: ELFCLASS32, Data: ELFDATA2LSB, Type: ET_REL, Machine: EM_AVM}
+FileHeader: {Class: ELFCLASS32, Data: ELFDATA2LSB, Type: ET_REL, Machine: EM_AVM, Flags: [EF_AVM_ABI_V4]}
 Sections:
   - Name: .text
     Type: SHT_PROGBITS
@@ -64,7 +64,7 @@ Symbols:
 
 #--- marker-args.yaml
 --- !ELF
-FileHeader: {Class: ELFCLASS32, Data: ELFDATA2LSB, Type: ET_REL, Machine: EM_AVM}
+FileHeader: {Class: ELFCLASS32, Data: ELFDATA2LSB, Type: ET_REL, Machine: EM_AVM, Flags: [EF_AVM_ABI_V4]}
 Sections:
   - Name: .text
     Type: SHT_PROGBITS
@@ -83,7 +83,7 @@ Symbols:
 
 #--- missing-pair.yaml
 --- !ELF
-FileHeader: {Class: ELFCLASS32, Data: ELFDATA2LSB, Type: ET_REL, Machine: EM_AVM}
+FileHeader: {Class: ELFCLASS32, Data: ELFDATA2LSB, Type: ET_REL, Machine: EM_AVM, Flags: [EF_AVM_ABI_V4]}
 Sections:
   - Name: .text
     Type: SHT_PROGBITS
@@ -100,7 +100,7 @@ Symbols:
 
 #--- wrong-field.yaml
 --- !ELF
-FileHeader: {Class: ELFCLASS32, Data: ELFDATA2LSB, Type: ET_REL, Machine: EM_AVM}
+FileHeader: {Class: ELFCLASS32, Data: ELFDATA2LSB, Type: ET_REL, Machine: EM_AVM, Flags: [EF_AVM_ABI_V4]}
 Sections:
   - Name: .text
     Type: SHT_PROGBITS
@@ -118,7 +118,7 @@ Symbols:
 
 #--- duplicate-pair.yaml
 --- !ELF
-FileHeader: {Class: ELFCLASS32, Data: ELFDATA2LSB, Type: ET_REL, Machine: EM_AVM}
+FileHeader: {Class: ELFCLASS32, Data: ELFDATA2LSB, Type: ET_REL, Machine: EM_AVM, Flags: [EF_AVM_ABI_V4]}
 Sections:
   - Name: .text
     Type: SHT_PROGBITS
@@ -137,7 +137,7 @@ Symbols:
 
 #--- malformed-cond.yaml
 --- !ELF
-FileHeader: {Class: ELFCLASS32, Data: ELFDATA2LSB, Type: ET_REL, Machine: EM_AVM}
+FileHeader: {Class: ELFCLASS32, Data: ELFDATA2LSB, Type: ET_REL, Machine: EM_AVM, Flags: [EF_AVM_ABI_V4]}
 Sections:
   - Name: .text
     Type: SHT_PROGBITS
@@ -155,7 +155,7 @@ Symbols:
 
 #--- overlap.yaml
 --- !ELF
-FileHeader: {Class: ELFCLASS32, Data: ELFDATA2LSB, Type: ET_REL, Machine: EM_AVM}
+FileHeader: {Class: ELFCLASS32, Data: ELFDATA2LSB, Type: ET_REL, Machine: EM_AVM, Flags: [EF_AVM_ABI_V4]}
 Sections:
   - Name: .text
     Type: SHT_PROGBITS

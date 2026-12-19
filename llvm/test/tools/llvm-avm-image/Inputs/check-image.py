@@ -7,7 +7,7 @@ expected_pages = int(sys.argv[3]) if len(sys.argv) == 4 else None
 image = open(path, "rb").read()
 assert len(image) % 256 == 0
 assert image[:4] == b"AVM\x01"
-assert image[4] == 6
+assert image[4] == 7
 assert struct.unpack_from("<H", image, 8)[0] == data_size
 assert struct.unpack_from("<H", image, 10)[0] == 0
 assert image[0x12:252] == bytes(0xfc - 0x12)

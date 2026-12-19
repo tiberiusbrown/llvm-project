@@ -1,6 +1,7 @@
 # RUN: llvm-mc -triple=avm-unknown-arduboyfx -show-encoding %s | FileCheck %s
 # RUN: llvm-mc -triple=avm-unknown-arduboyfx -filetype=obj %s -o %t.o
 # RUN: llvm-objdump -d --no-show-raw-insn %t.o | FileCheck %s --check-prefix=ROUNDTRIP
+# RUN: echo "0xf4 0x00 0xf4 0x09 0xf4 0x42 0xf4 0x4b" | llvm-mc -triple=avm --disassemble -show-encoding | FileCheck %s --check-prefix=LONG
 
 ldsp16 c0, [sp+0]
 ldsp16 c1, [sp+0]
@@ -131,18 +132,18 @@ stsp16 [sp+15], c1
 stsp16 [sp+15], c2
 stsp16 [sp+15], c3
 
-# CHECK: encoding: [0xf4,0x00]
-# CHECK: encoding: [0xf4,0x01]
-# CHECK: encoding: [0xf4,0x02]
-# CHECK: encoding: [0xf4,0x03]
+# CHECK: encoding: [0x20]
+# CHECK: encoding: [0x25]
+# CHECK: encoding: [0x2a]
+# CHECK: encoding: [0x2f]
 # CHECK: encoding: [0xf4,0x04]
 # CHECK: encoding: [0xf4,0x05]
 # CHECK: encoding: [0xf4,0x06]
 # CHECK: encoding: [0xf4,0x07]
-# CHECK: encoding: [0xf4,0x08]
-# CHECK: encoding: [0xf4,0x09]
-# CHECK: encoding: [0xf4,0x0a]
-# CHECK: encoding: [0xf4,0x0b]
+# CHECK: encoding: [0x30]
+# CHECK: encoding: [0x35]
+# CHECK: encoding: [0x3a]
+# CHECK: encoding: [0x3f]
 # CHECK: encoding: [0xf4,0x0c]
 # CHECK: encoding: [0xf4,0x0d]
 # CHECK: encoding: [0xf4,0x0e]
@@ -195,18 +196,18 @@ stsp16 [sp+15], c3
 # CHECK: encoding: [0xf4,0x3d]
 # CHECK: encoding: [0xf4,0x3e]
 # CHECK: encoding: [0xf4,0x3f]
-# CHECK: encoding: [0xf4,0x40]
-# CHECK: encoding: [0xf4,0x41]
-# CHECK: encoding: [0xf4,0x42]
-# CHECK: encoding: [0xf4,0x43]
+# CHECK: encoding: [0x50]
+# CHECK: encoding: [0x55]
+# CHECK: encoding: [0x5a]
+# CHECK: encoding: [0x5f]
 # CHECK: encoding: [0xf4,0x44]
 # CHECK: encoding: [0xf4,0x45]
 # CHECK: encoding: [0xf4,0x46]
 # CHECK: encoding: [0xf4,0x47]
-# CHECK: encoding: [0xf4,0x48]
-# CHECK: encoding: [0xf4,0x49]
-# CHECK: encoding: [0xf4,0x4a]
-# CHECK: encoding: [0xf4,0x4b]
+# CHECK: encoding: [0x70]
+# CHECK: encoding: [0x75]
+# CHECK: encoding: [0x7a]
+# CHECK: encoding: [0x7f]
 # CHECK: encoding: [0xf4,0x4c]
 # CHECK: encoding: [0xf4,0x4d]
 # CHECK: encoding: [0xf4,0x4e]
@@ -387,3 +388,8 @@ stsp16 [sp+15], c3
 # ROUNDTRIP: stsp16 [sp+0xf], r5
 # ROUNDTRIP: stsp16 [sp+0xf], r6
 # ROUNDTRIP: stsp16 [sp+0xf], r7
+
+# LONG: ldsp16 r4, [sp+0]{{.*}}encoding: [0xf4,0x00]
+# LONG-NEXT: ldsp16 r5, [sp+2]{{.*}}encoding: [0xf4,0x09]
+# LONG-NEXT: stsp16 [sp+0], r6{{.*}}encoding: [0xf4,0x42]
+# LONG-NEXT: stsp16 [sp+2], r7{{.*}}encoding: [0xf4,0x4b]

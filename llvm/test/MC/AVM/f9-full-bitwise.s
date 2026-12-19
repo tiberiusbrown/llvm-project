@@ -89,7 +89,7 @@ and r4, r2
 and r4, r3
 # CHECK: and r4, r3{{.*}}encoding: [0xf9,0x8c]
 and r4, r4
-# CHECK: and r4, r4{{.*}}encoding: [0x80]
+# CHECK: nop{{.*}}encoding: [0x00]
 and r4, r5
 # CHECK: and r4, r5{{.*}}encoding: [0x81]
 and r4, r6
@@ -107,7 +107,7 @@ and r5, r3
 and r5, r4
 # CHECK: and r5, r4{{.*}}encoding: [0x84]
 and r5, r5
-# CHECK: and r5, r5{{.*}}encoding: [0x85]
+# CHECK: nop{{.*}}encoding: [0x00]
 and r5, r6
 # CHECK: and r5, r6{{.*}}encoding: [0x86]
 and r5, r7
@@ -125,7 +125,7 @@ and r6, r4
 and r6, r5
 # CHECK: and r6, r5{{.*}}encoding: [0x89]
 and r6, r6
-# CHECK: and r6, r6{{.*}}encoding: [0x8a]
+# CHECK: nop{{.*}}encoding: [0x00]
 and r6, r7
 # CHECK: and r6, r7{{.*}}encoding: [0x8b]
 and r7, r0
@@ -143,7 +143,7 @@ and r7, r5
 and r7, r6
 # CHECK: and r7, r6{{.*}}encoding: [0x8e]
 and r7, r7
-# CHECK: and r7, r7{{.*}}encoding: [0x8f]
+# CHECK: nop{{.*}}encoding: [0x00]
 or r0, r0
 # CHECK: or r0, r0{{.*}}encoding: [0xf9,0x01]
 or r0, r1
@@ -217,7 +217,7 @@ or r4, r2
 or r4, r3
 # CHECK: or r4, r3{{.*}}encoding: [0xf9,0x8d]
 or r4, r4
-# CHECK: or r4, r4{{.*}}encoding: [0x90]
+# CHECK: nop{{.*}}encoding: [0x00]
 or r4, r5
 # CHECK: or r4, r5{{.*}}encoding: [0x91]
 or r4, r6
@@ -235,7 +235,7 @@ or r5, r3
 or r5, r4
 # CHECK: or r5, r4{{.*}}encoding: [0x94]
 or r5, r5
-# CHECK: or r5, r5{{.*}}encoding: [0x95]
+# CHECK: nop{{.*}}encoding: [0x00]
 or r5, r6
 # CHECK: or r5, r6{{.*}}encoding: [0x96]
 or r5, r7
@@ -253,7 +253,7 @@ or r6, r4
 or r6, r5
 # CHECK: or r6, r5{{.*}}encoding: [0x99]
 or r6, r6
-# CHECK: or r6, r6{{.*}}encoding: [0x9a]
+# CHECK: nop{{.*}}encoding: [0x00]
 or r6, r7
 # CHECK: or r6, r7{{.*}}encoding: [0x9b]
 or r7, r0
@@ -271,7 +271,7 @@ or r7, r5
 or r7, r6
 # CHECK: or r7, r6{{.*}}encoding: [0x9e]
 or r7, r7
-# CHECK: or r7, r7{{.*}}encoding: [0x9f]
+# CHECK: nop{{.*}}encoding: [0x00]
 xor r0, r0
 # CHECK: xor r0, r0{{.*}}encoding: [0xf9,0x02]
 xor r0, r1
@@ -401,7 +401,7 @@ xor r7, r6
 xor r7, r7
 # CHECK: xor r7, r7{{.*}}encoding: [0xaf]
 and c0, c0
-# CHECK: and r4, r4{{.*}}encoding: [0x80]
+# CHECK: nop{{.*}}encoding: [0x00]
 and c0, c1
 # CHECK: and r4, r5{{.*}}encoding: [0x81]
 and c0, c2
@@ -411,7 +411,7 @@ and c0, c3
 and c1, c0
 # CHECK: and r5, r4{{.*}}encoding: [0x84]
 and c1, c1
-# CHECK: and r5, r5{{.*}}encoding: [0x85]
+# CHECK: nop{{.*}}encoding: [0x00]
 and c1, c2
 # CHECK: and r5, r6{{.*}}encoding: [0x86]
 and c1, c3
@@ -421,7 +421,7 @@ and c2, c0
 and c2, c1
 # CHECK: and r6, r5{{.*}}encoding: [0x89]
 and c2, c2
-# CHECK: and r6, r6{{.*}}encoding: [0x8a]
+# CHECK: nop{{.*}}encoding: [0x00]
 and c2, c3
 # CHECK: and r6, r7{{.*}}encoding: [0x8b]
 and c3, c0
@@ -431,9 +431,9 @@ and c3, c1
 and c3, c2
 # CHECK: and r7, r6{{.*}}encoding: [0x8e]
 and c3, c3
-# CHECK: and r7, r7{{.*}}encoding: [0x8f]
+# CHECK: nop{{.*}}encoding: [0x00]
 or c0, c0
-# CHECK: or r4, r4{{.*}}encoding: [0x90]
+# CHECK: nop{{.*}}encoding: [0x00]
 or c0, c1
 # CHECK: or r4, r5{{.*}}encoding: [0x91]
 or c0, c2
@@ -443,7 +443,7 @@ or c0, c3
 or c1, c0
 # CHECK: or r5, r4{{.*}}encoding: [0x94]
 or c1, c1
-# CHECK: or r5, r5{{.*}}encoding: [0x95]
+# CHECK: nop{{.*}}encoding: [0x00]
 or c1, c2
 # CHECK: or r5, r6{{.*}}encoding: [0x96]
 or c1, c3
@@ -453,7 +453,7 @@ or c2, c0
 or c2, c1
 # CHECK: or r6, r5{{.*}}encoding: [0x99]
 or c2, c2
-# CHECK: or r6, r6{{.*}}encoding: [0x9a]
+# CHECK: nop{{.*}}encoding: [0x00]
 or c2, c3
 # CHECK: or r6, r7{{.*}}encoding: [0x9b]
 or c3, c0
@@ -463,7 +463,7 @@ or c3, c1
 or c3, c2
 # CHECK: or r7, r6{{.*}}encoding: [0x9e]
 or c3, c3
-# CHECK: or r7, r7{{.*}}encoding: [0x9f]
+# CHECK: nop{{.*}}encoding: [0x00]
 xor c0, c0
 # CHECK: xor r4, r4{{.*}}encoding: [0xa0]
 xor c0, c1
