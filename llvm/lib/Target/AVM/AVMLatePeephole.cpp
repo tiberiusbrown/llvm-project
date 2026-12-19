@@ -127,6 +127,55 @@ static bool removeRedundantStackReloads(MachineBasicBlock &MBB,
   return Changed;
 }
 
+// A compact XOR beats NOT16 when its mask is already available. Fold only
+// when the mask materialization can disappear. Waiting until after allocation
+// also preserves the allocator's freedom to commute the two-address XOR.
+static bool foldWordComplements(MachineBasicBlock &MBB,
+                                const AVMInstrInfo &TII) {
+  if (!MBB.getParent()->getRegInfo().tracksLiveness())
+    return false;
+  const AVMRegisterInfo &TRI = TII.getRegisterInfo();
+  LivePhysRegs Live(TRI);
+  Live.addLiveOuts(MBB);
+  bool Changed = false;
+  for (auto It = MBB.end(); It != MBB.begin();) {
+    MachineInstr &MI = *--It;
+    if (It != MBB.begin() &&
+        (MI.getOpcode() == AVM::XOR || MI.getOpcode() == AVM::XOR_RR) &&
+        !MI.isBundled() && MI.getNumOperands() == 3 &&
+        !MI.getOperand(1).isUndef() && !MI.getOperand(2).isUndef()) {
+      MachineInstr &Mask = *std::prev(It);
+      Register Dest = MI.getOperand(0).getReg();
+      Register Src = MI.getOperand(2).getReg();
+      if ((Mask.getOpcode() == AVM::LDI16 ||
+           Mask.getOpcode() == AVM::COLDLDI16) &&
+          !Mask.isBundled() && !Mask.peekDebugInstrNum() &&
+          Mask.getNumOperands() == 2 && Mask.getOperand(1).isImm() &&
+          uint16_t(Mask.getOperand(1).getImm()) == UINT16_MAX && Dest != Src &&
+          Dest == MI.getOperand(1).getReg()) {
+        Register Reg = Mask.getOperand(0).getReg();
+        if (Reg == Dest || (Reg == Src && !Live.contains(Src))) {
+          if (Reg == Dest) {
+            // The XOR consumed the mask in its tied operand. Copy the input
+            // there instead, leaving the original source available.
+            Mask.setDesc(TII.get(AVM::UpperGPR16RegClass.contains(Dest, Src)
+                                     ? AVM::MOV
+                                     : AVM::MOV_RR));
+            Mask.getOperand(1).ChangeToRegister(Src, false);
+            Mask.getOperand(1).setIsKill(MI.getOperand(2).isKill());
+          }
+          // Machine DCE removes the unused immediate in the other case.
+          MI.removeOperand(2);
+          MI.setDesc(TII.get(AVM::NOT16));
+          Changed = true;
+        }
+      }
+    }
+    Live.stepBackward(MI);
+  }
+  return Changed;
+}
+
 // When a constant's original register dies at the following copy, define
 // the copied register directly. This remains cheaper even if that changes an
 // upper immediate into its cold encoding, and does not introduce a scratch.
@@ -875,6 +924,7 @@ public:
     for (MachineBasicBlock &MBB : MF) {
       Changed |= AVM::cleanRegisterAndStackValues(MBB, TII, Ranges);
       Changed |= forwardCompareCopies(MBB, TII);
+      Changed |= foldWordComplements(MBB, TII);
       Changed |= retargetImmediateCopies(MBB, TII);
       Changed |= materializeBitwiseConstantsInUpperRegisters(MBB, TII);
       Changed |= foldByteWindows(MBB, TII);

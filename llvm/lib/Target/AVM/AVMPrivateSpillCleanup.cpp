@@ -15,6 +15,7 @@
 #include "llvm/ADT/SmallBitVector.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/CodeGen/LiveStacks.h"
+#include "llvm/CodeGen/MachineDominators.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
@@ -79,6 +80,63 @@ static bool isBarrier(const MachineInstr &MI) {
             }))));
 }
 
+static DenseMap<int, const MachineInstr *>
+uniqueSpillStores(const MachineFunction &MF, const DenseSet<int> &Slots) {
+  DenseMap<int, const MachineInstr *> Stores;
+  for (const MachineBasicBlock &MBB : MF)
+    for (const MachineInstr &MI : MBB.instrs()) {
+      if (auto Access = stackAccess(MI); Access && Slots.contains(Access->FI)) {
+        if (MI.mayStore()) {
+          auto [It, Inserted] = Stores.try_emplace(Access->FI, &MI);
+          if (!Inserted)
+            It->second = nullptr;
+        }
+      } else if (isBarrier(MI)) {
+        return {};
+      }
+    }
+  return Stores;
+}
+
+static bool
+foldSpilledComplement(MachineInstr &Load, const StackAccess &Access,
+                      const MachineInstr &Store, const AVMInstrInfo &TII,
+                      std::optional<MachineDominatorTree> &DomTree) {
+  if (Load.getOpcode() != AVM::STACK_LOAD16_PSEUDO || Access.Offset != 0 ||
+      Store.getOpcode() != AVM::STACK_STORE16_PSEUDO ||
+      Store.getOperand(1).getImm() != 0 || Store.getOperand(2).isUndef())
+    return false;
+
+  const MachineInstr *Imm = Store.getPrevNode();
+  if (!Imm || Imm->getOpcode() != AVM::LDI16_PSEUDO ||
+      !Imm->getOperand(1).isImm() ||
+      uint16_t(Imm->getOperand(1).getImm()) != UINT16_MAX ||
+      Imm->getOperand(0).getReg() != Store.getOperand(2).getReg())
+    return false;
+
+  MachineInstr *Xor = Load.getNextNode();
+  if (!Xor || Xor->getOpcode() != AVM::XOR16_PSEUDO || Xor->isBundled() ||
+      Xor->getNumOperands() != 3)
+    return false;
+  Register Mask = Load.getOperand(0).getReg();
+  Register Dst = Xor->getOperand(0).getReg();
+  const MachineOperand &RHS = Xor->getOperand(2);
+  if (RHS.getReg() != Mask || !RHS.isKill() || RHS.isUndef() || Mask == Dst ||
+      Xor->getOperand(1).getReg() != Dst || Xor->getOperand(1).isUndef())
+    return false;
+
+  // The sole full-word write must execute before the reload on every path.
+  if (!DomTree)
+    DomTree.emplace(*Load.getMF());
+  if (!DomTree->isReachableFromEntry(Load.getParent()) ||
+      !DomTree->dominates(&Store, &Load))
+    return false;
+
+  Xor->removeOperand(2);
+  Xor->setDesc(TII.get(AVM::NOT16));
+  return true;
+}
+
 class AVMPrivateSpillCleanup final : public MachineFunctionPass {
 public:
   static char ID;
@@ -131,6 +189,12 @@ public:
     if (Slots.empty())
       return false;
 
+    // Check for private, single-definition all-ones words before forwarding
+    // can change their reloads. Byte liveness below removes any dead stores.
+    DenseMap<int, const MachineInstr *> Stores;
+    if (MF.getRegInfo().tracksLiveness())
+      Stores = uniqueSpillStores(MF, Slots);
+    std::optional<MachineDominatorTree> DomTree;
     auto Erase = [&](MachineInstr &MI) {
       if (Indexes)
         Indexes->removeMachineInstrFromMaps(MI);
@@ -159,6 +223,14 @@ public:
         MachineInstr *MI = &Original;
         auto Access = stackAccess(*MI);
         bool Private = Access && Slots.contains(Access->FI);
+        if (Private && MI->mayLoad())
+          if (const MachineInstr *Store = Stores.lookup(Access->FI);
+              Store &&
+              foldSpilledComplement(*MI, *Access, *Store, TII, DomTree)) {
+            Erase(*MI);
+            Changed = true;
+            continue;
+          }
         if (!Private && isBarrier(*MI))
           Available.clear();
 
