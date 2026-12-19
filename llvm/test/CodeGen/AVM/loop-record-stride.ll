@@ -49,7 +49,7 @@ define i16 @nested_records(ptr %base, ptr %order, i16 %n) {
 ; CHECK: ld8u
 ; CHECK: ld16
 ; CHECK: addi.s8 {{r[0-9]+}}, 18
-; CHECK: ret
+; CHECK: {{ret|leave}}
 entry:
   br label %outer
 outer:
@@ -93,7 +93,7 @@ declare void @consume(i16, i16, i16)
 define void @bounded_multiply(i16 %n) {
 ; CHECK-LABEL: bounded_multiply:
 ; CHECK: {{mulu8.w|mul16}}
-; CHECK: ret
+; CHECK: {{ret|leave}}
 ; ISEL-LABEL: name: bounded_multiply
 ; ISEL: MULU8W_FLEX_PSEUDO
 ; ISEL-NOT: MUL16_PSEUDO
@@ -123,7 +123,7 @@ define void @wide_multiply(i16 %n) {
 ; CHECK-LABEL: wide_multiply:
 ; CHECK-NOT: mulu8.w
 ; CHECK: mul16
-; CHECK: ret
+; CHECK: {{ret|leave}}
 ; ISEL-LABEL: name: wide_multiply
 ; ISEL-NOT: MULU8W_FLEX_PSEUDO
 ; ISEL: MUL16_PSEUDO

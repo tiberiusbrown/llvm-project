@@ -1408,6 +1408,15 @@ public:
     case AVM::RET:
       emit8(Out, Encoding::Return);
       return;
+    case AVM::ENTER:
+    case AVM::LEAVE:
+      if (MI.getNumOperands() != 1 || !MI.getOperand(0).isImm() ||
+          !isUInt<8>(MI.getOperand(0).getImm()))
+        return error(MI, "expected an unsigned 8-bit frame size");
+      emit8(Out, Encoding::DataPage);
+      emit8(Out, MI.getOpcode() == AVM::ENTER ? 0x6e : 0x6f);
+      emit8(Out, MI.getOperand(0).getImm());
+      return;
     default:
       error(MI, "unsupported AVM MC opcode");
       return;

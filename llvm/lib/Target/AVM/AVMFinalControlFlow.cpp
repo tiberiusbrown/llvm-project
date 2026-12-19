@@ -307,7 +307,10 @@ public:
         if (!Prev)
           continue;
         SmallVector<MachineInstr *, 2> Last = getLastCodeInstructions(*Prev);
+        // LEAVE restores the frame and transfers control at one boundary, so
+        // its CFI still describes the body at the end of the block.
         bool PrevLeavesFrame = !Last.empty() && Last.back()->isBarrier() &&
+                               Last.back()->getOpcode() != AVM::LEAVE &&
                                (hasFrameDestroy(*Prev) || hasReturn(*Prev));
         bool ReturnTail = hasReturn(MBB) && !hasFrameDestroy(MBB);
         bool OpensWithRestore = afterLeadingRestores(MBB) != MBB.begin();

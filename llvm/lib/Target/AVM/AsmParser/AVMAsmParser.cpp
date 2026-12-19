@@ -458,6 +458,19 @@ class AVMAsmParser final : public MCTargetAsmParser {
     return false;
   }
 
+  bool parseFrameInstruction(unsigned Opcode, StringRef Name, SMLoc NameLoc,
+                             OperandVector &Operands) {
+    uint64_t Size;
+    SMLoc ExprLoc;
+    if (parseAbsoluteU8(Size, ExprLoc))
+      return true;
+    MCInst Inst;
+    Inst.setOpcode(Opcode);
+    Inst.addOperand(MCOperand::createImm(Size));
+    return finishInstruction(std::move(Inst), Parser.getTok().getLoc(),
+                             Operands, Name, NameLoc);
+  }
+
   bool parseColdImmediate(unsigned Opcode, bool IsSigned, unsigned Bits,
                           StringRef Name, SMLoc NameLoc,
                           OperandVector &Operands) {
@@ -1622,6 +1635,10 @@ public:
       return parseProgramPairTransfer(AVM::CALLP, Name, NameLoc, Operands);
     if (Lower == "ret")
       return parseOperandless(AVM::RET, Name, NameLoc, Operands);
+    if (Lower == "enter")
+      return parseFrameInstruction(AVM::ENTER, Name, NameLoc, Operands);
+    if (Lower == "leave")
+      return parseFrameInstruction(AVM::LEAVE, Name, NameLoc, Operands);
     if (Lower == "breq8")
       return parseRel8Control(AVM::BREQ8, true, Name, NameLoc, Operands);
     if (Lower == "brne8")

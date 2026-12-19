@@ -31,7 +31,7 @@ define i64 @unsigned64(i64 %n, i64 %d, ptr %remainder) {
 ; CHECK-NOT:   call
 ; CHECK:       call __avm_udivmoddi4
 ; CHECK-NOT:   call
-; CHECK:       ret
+; CHECK:       {{ret|leave}}
   %q = udiv i64 %n, %d
   %r = urem i64 %n, %d
   store i64 %r, ptr %remainder, align 1
@@ -43,7 +43,7 @@ define i64 @signed64(i64 %n, i64 %d, ptr %remainder) {
 ; CHECK-NOT:   call
 ; CHECK:       call __avm_divmoddi4
 ; CHECK-NOT:   call
-; CHECK:       ret
+; CHECK:       {{ret|leave}}
   %q = sdiv i64 %n, %d
   %r = srem i64 %n, %d
   store i64 %r, ptr %remainder, align 1
@@ -57,7 +57,7 @@ define i64 @expanded64(i64 %n, i64 %d, ptr %remainder) {
 ; CHECK-NOT:   call
 ; CHECK:       call __avm_udivmoddi4
 ; CHECK-NOT:   call
-; CHECK:       ret
+; CHECK:       {{ret|leave}}
   %q = udiv i64 %n, %d
   %product = mul i64 %q, %d
   %r = sub i64 %n, %product
@@ -148,7 +148,7 @@ define i64 @different_divisor(i64 %n, i64 %d, i64 %other, ptr %out) {
 ; CHECK-DAG:   call __avm_udivdi3
 ; CHECK-DAG:   call __avm_umoddi3
 ; CHECK-NOT:   divmod
-; CHECK:       ret
+; CHECK:       {{ret|leave}}
   %q = udiv i64 %n, %d
   %r = urem i64 %n, %other
   store i64 %r, ptr %out, align 1
@@ -161,7 +161,7 @@ define i32 @different_sign(i32 %n, i32 %d, ptr %out) {
 ; CHECK-DAG:   call __avm_udivsi3
 ; CHECK-DAG:   call __avm_modsi3
 ; CHECK-NOT:   divmod
-; CHECK:       ret
+; CHECK:       {{ret|leave}}
   %q = udiv i32 %n, %d
   %r = srem i32 %n, %d
   store i32 %r, ptr %out, align 1

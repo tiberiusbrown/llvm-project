@@ -53,7 +53,7 @@ static bool placeSharedReturn(MachineFunction &MF, const AVMInstrInfo &TII,
     return false;
 
   auto Ret = Exit->getLastNonDebugInstr();
-  if (Ret == Exit->end() || Ret->getOpcode() != AVM::RET_PSEUDO)
+  if (Ret == Exit->end() || !Ret->isReturn())
     return false;
   for (const MachineInstr &MI : *Exit)
     if (MI.isBundled() || (!MI.isDebugInstr() && &MI != &*Ret &&

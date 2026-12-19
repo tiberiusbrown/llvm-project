@@ -149,7 +149,7 @@ define i32 @coupled_updates(ptr %out, ptr addrspace(1) %p) {
 ; IR: icmp eq i16 %next.word, 32
 ; IR: zext i16 %b.word to i32
 ; CHECK-LABEL: coupled_updates:
-; CHECK: ret
+; CHECK: {{ret|leave}}
 entry:
   br label %loop
 loop:

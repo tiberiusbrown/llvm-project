@@ -368,6 +368,14 @@ public:
         Size = 3;
         return Success;
       }
+      if (Secondary == 0x6e || Secondary == 0x6f) {
+        if (Bytes.size() < 3)
+          return Fail;
+        MI.setOpcode(Secondary == 0x6e ? AVM::ENTER : AVM::LEAVE);
+        MI.addOperand(MCOperand::createImm(Bytes[2]));
+        Size = 3;
+        return Success;
+      }
       const bool Paged = Secondary >= 0x80;
       if (Paged || Encoding::isAbsoluteData(Secondary)) {
         const unsigned Length =

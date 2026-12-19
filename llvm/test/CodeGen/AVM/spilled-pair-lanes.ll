@@ -91,7 +91,7 @@ exit:
 ; stores only the low word.
 ; CHECK-LABEL: spill_after_read_undef_word_def:
 ; CHECK:         2-byte Folded Spill
-; CHECK:         ret
+; CHECK:         {{ret|leave}}
 define i1 @spill_after_read_undef_word_def() addrspace(1) noinline nounwind {
 entry:
   %wide = call addrspace(1) i64 @src_i64()

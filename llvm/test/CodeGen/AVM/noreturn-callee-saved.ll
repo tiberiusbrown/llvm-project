@@ -10,7 +10,7 @@ declare void @sink(i16)
 declare ptr @opaque(ptr)
 
 ; CHECK-LABEL: never_returns:
-; CHECK-NOT:     push16
+; CHECK-NOT:     {{push16|enter}}
 ; CHECK:         call sink
 define void @never_returns(i16 %a, i16 %b, i16 %c, i16 %d) noreturn nounwind {
 entry:
@@ -27,7 +27,7 @@ loop:
 ; function that cannot unwind restore them. The runtime builds its entry points
 ; this way.
 ; CHECK-LABEL: never_returns_with_unwind_tables:
-; CHECK-NOT:     push16
+; CHECK-NOT:     {{push16|enter}}
 ; CHECK:         call sink
 define void @never_returns_with_unwind_tables(i16 %a, i16 %b, i16 %c, i16 %d) noreturn nounwind uwtable {
 entry:
@@ -43,7 +43,7 @@ loop:
 ; The frame pointer is saved so that it can be restored on return. Without a
 ; return there is nothing to restore.
 ; CHECK-LABEL: never_returns_with_frame_pointer:
-; CHECK-NOT:     push16
+; CHECK-NOT:     {{push16|enter}}
 ; CHECK:         call opaque
 define void @never_returns_with_frame_pointer(i16 %n) noreturn nounwind {
 entry:
@@ -57,7 +57,7 @@ loop:
 
 ; The same body in a function that returns must preserve r0-r3 as usual.
 ; CHECK-LABEL: returns:
-; CHECK:         push16
+; CHECK:         enter 0
 ; CHECK:         call sink
 define void @returns(i16 %a, i16 %b, i16 %c, i16 %d, i1 %again) nounwind {
 entry:
@@ -79,7 +79,7 @@ exit:
 ; A function that cannot return normally can still unwind to a handler in its
 ; caller, which expects r0-r3 as they were before the call.
 ; CHECK-LABEL: never_returns_but_may_throw:
-; CHECK:         push16
+; CHECK:         enter 0
 ; CHECK:         call sink
 define void @never_returns_but_may_throw(i16 %a, i16 %b, i16 %c, i16 %d) noreturn {
 entry:

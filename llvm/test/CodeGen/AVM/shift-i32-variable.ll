@@ -146,7 +146,7 @@ define i32 @left_full(i32 %x, i32 %count) {
 ; CHECK-DAG: lsr16v
 ; CHECK-DAG: cmov.ne
 ; CHECK-NOT: __avm_
-; CHECK: ret
+; CHECK: {{ret|leave}}
   %n = and i32 %count, 31
   %r = shl i32 %x, %n
   ret i32 %r
@@ -159,7 +159,7 @@ define i32 @logical_full(i32 %x, i32 %count) {
 ; CHECK-DAG: lsr16v
 ; CHECK-DAG: cmov.ne
 ; CHECK-NOT: __avm_
-; CHECK: ret
+; CHECK: {{ret|leave}}
   %n = and i32 %count, 31
   %r = lshr i32 %x, %n
   ret i32 %r

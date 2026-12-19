@@ -696,7 +696,7 @@ define i32 @rotr32_4294967295(i32 %value) {
 define i32 @fshl32(i32 %a, i32 %b, i32 %count) {
 ; CHECK-LABEL: fshl32:
 ; CHECK-NOT: __avm_rot
-; CHECK: ret
+; CHECK: {{ret|leave}}
   %result = call i32 @llvm.fshl.i32(i32 %a, i32 %b, i32 %count)
   ret i32 %result
 }
@@ -705,7 +705,7 @@ define i32 @fshl32(i32 %a, i32 %b, i32 %count) {
 define i32 @fshr32(i32 %a, i32 %b, i32 %count) {
 ; CHECK-LABEL: fshr32:
 ; CHECK-NOT: __avm_rot
-; CHECK: ret
+; CHECK: {{ret|leave}}
   %result = call i32 @llvm.fshr.i32(i32 %a, i32 %b, i32 %count)
   ret i32 %result
 }

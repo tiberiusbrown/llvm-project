@@ -369,7 +369,7 @@ define i16 @program_postincrement(ptr addrspace(1) %start, i8 signext %coefficie
 ; CHECK-NOT: sext8
 ; CHECK: muls8.w
 ; CHECK-NOT: sext8
-; CHECK: ret
+; CHECK: {{ret|leave}}
 ; ISEL-LABEL: name: program_postincrement
 ; ISEL-NOT: SEXT8_PSEUDO
 ; ISEL: PLOAD8U_POST_PSEUDO

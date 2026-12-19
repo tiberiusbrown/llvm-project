@@ -75,6 +75,7 @@ let SchedModel = AVMInterpreterModel in {
   def AVMW136 : AVMWrite<136>;
   def AVMW149 : AVMWrite<149>;
   def AVMW156 : AVMWrite<156>;
+  def AVMW160 : AVMWrite<160>;
   def AVMW189 : AVMWrite<189>;
   def AVMW192 : AVMWrite<192>;
   def AVMW218 : AVMWrite<218>;
@@ -143,7 +144,7 @@ let SchedModel = AVMInterpreterModel in {
   def : InstRW<[AVMW60], (instrs LDSP8U_COMPACT, LEASP, STSP8)>;
   def : InstRW<[AVMW62], (instrs LDSP8U)>;
   def : InstRW<[AVMW64], (instrs LDSP8S)>;
-  def : InstRW<[AVMW66], (instrs ASR32_1)>;
+  def : InstRW<[AVMW66], (instrs ASR32_1, ENTER)>;
   def : InstRW<[AVMW71], (instrs COLDLDI16)>;
   def : InstRW<[AVMW72], (instrs STM8, STM16, LDM8U)>;
   def : InstRW<[AVMW73], (instrs GPST8_POST, LDM16)>;
@@ -168,6 +169,7 @@ let SchedModel = AVMInterpreterModel in {
   def : InstRW<[AVMW136], (instrs CALL16)>;
   def : InstRW<[AVMW149], (instrs JMPF, CALLF)>;
   def : InstRW<[AVMW156], (instrs FADD, FADD_MC, FSUB, FSUB_MC)>;
+  def : InstRW<[AVMW160], (instrs LEAVE)>;
   def : InstRW<[AVMW189], (instrs FMOD, FMOD_MC)>;
   def : InstRW<[AVMW192], (instrs FMUL, FMUL_MC)>;
   def : InstRW<[AVMW218], (instrs UDIV16, UREM16)>;

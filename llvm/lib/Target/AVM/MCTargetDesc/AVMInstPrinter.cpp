@@ -260,6 +260,10 @@ AVMInstPrinter::getMnemonic(const MCInst &MI) const {
     return {"callp", 0};
   case AVM::RET:
     return {"ret", 0};
+  case AVM::ENTER:
+    return {"enter", 0};
+  case AVM::LEAVE:
+    return {"leave", 0};
   case AVM::BREQ8:
     return {"breq8", 0};
   case AVM::BRNE8:

@@ -75,7 +75,7 @@ define float @live_across_branch(float %a, float %b, i16 %condition) {
 ; CHECK:       br{{eq|ne}}
 ; CHECK:       fdiv
 ; CHECK:       fadd
-; CHECK:       ret
+; CHECK:       {{ret|leave}}
   %c = icmp ne i16 %condition, 0
   %d = fdiv float %a, %b
   %r = select i1 %c, float %d, float %a

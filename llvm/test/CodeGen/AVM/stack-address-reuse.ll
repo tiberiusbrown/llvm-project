@@ -127,7 +127,7 @@ exit:
 define void @call_argument_only(i16 %limit) {
 ; CHECK-LABEL: call_argument_only:
 ; CHECK: call take
-; CHECK: ret
+; CHECK: {{ret|leave}}
 ; ISEL-LABEL: name: call_argument_only
 ; ISEL: FRAMEADDR_PSEUDO %stack.0.array, 0{{$}}
 ; LICM-LABEL: name: call_argument_only

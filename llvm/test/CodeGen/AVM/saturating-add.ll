@@ -117,7 +117,7 @@ define i16 @shared_sum(i16 %a, i16 %b, ptr %out) {
 ; CHECK: add32
 ; CHECK: st32
 ; CHECK: cmp32
-; CHECK: ret
+; CHECK: {{ret|leave}}
   %left = zext i16 %a to i32
   %right = zext i16 %b to i32
   %sum = add i32 %left, %right

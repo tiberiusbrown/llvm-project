@@ -83,7 +83,7 @@ define i32 @leading_zeros32_defined(i32 %x) {
 define i64 @leading_zeros64(i64 %x) {
 ; CHECK-LABEL: leading_zeros64:
 ; CHECK-NOT:   __avm_udivdi3
-; CHECK:       ret
+; CHECK:       {{ret|leave}}
   %count = call i64 @llvm.ctlz.i64(i64 %x, i1 true)
   ret i64 %count
 }
@@ -91,7 +91,7 @@ define i64 @leading_zeros64(i64 %x) {
 define i64 @trailing_zeros64(i64 %x) {
 ; CHECK-LABEL: trailing_zeros64:
 ; CHECK-NOT:   __avm_udivdi3
-; CHECK:       ret
+; CHECK:       {{ret|leave}}
   %count = call i64 @llvm.cttz.i64(i64 %x, i1 true)
   ret i64 %count
 }

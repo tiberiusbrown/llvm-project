@@ -1480,6 +1480,11 @@ def XOR : AVMCompactTwoAddrInst<"xor $dst, $src", 0xa>;
 
 def PUSH16 : AVMPush16Inst<"push16 $reg", 0xb0>;
 def POP16 : AVMPop16Inst<"pop16 $reg", 0xb8>;
+def ENTER : AVMInst<"enter $size", 3, (ins AVMImm8:$size)> {
+  let Uses = [SP, R0, R1, R2, R3];
+  let Defs = [SP];
+  let mayStore = 1;
+}
 
 def LDI8 : AVMCompactRegU8Inst<"ldi8 $reg, $imm">;
 def LDI16 : AVMCompactRegU16Inst<"ldi16 $reg, $imm">;
@@ -1640,6 +1645,14 @@ def RET : AVMOperandlessInst<"ret"> {
   let isBarrier = 1;
   let Uses = [SP];
   let Defs = [SP];
+  let mayLoad = 1;
+}
+def LEAVE : AVMInst<"leave $size", 3, (ins AVMImm8:$size)> {
+  let isReturn = 1;
+  let isTerminator = 1;
+  let isBarrier = 1;
+  let Uses = [SP];
+  let Defs = [SP, R0, R1, R2, R3];
   let mayLoad = 1;
 }
 def PROGPTR : AVMProgPtrPseudo;

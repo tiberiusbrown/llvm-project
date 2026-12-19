@@ -19,7 +19,7 @@ define i16 @scan_program() {
 ; CHECK-NEXT: ldp8u
 ; CHECK-NOT: %lo16(bytes)
 ; CHECK-NOT: %hi8(bytes)
-; CHECK: ret
+; CHECK: {{ret|leave}}
 ; TWOADDR-LABEL: name: scan_program
 ; TWOADDR: %[[BASE:[0-9]+]]:gpr32 = PROG_ADDR_PSEUDO @bytes
 ; TWOADDR: %[[OFFSET:[0-9]+]]:gpr32 = ZEXT16_32_PSEUDO
@@ -71,7 +71,7 @@ define i32 @crowded_scan() {
 ; CHECK-NEXT: ldi8 {{r[0-7]}}, %hi8(bytes)
 ; CHECK: add32
 ; CHECK: ldp8u
-; CHECK: ret
+; CHECK: {{ret|leave}}
 entry:
   br label %loop
 loop:

@@ -32,7 +32,7 @@ define internal void @advance(i16 zeroext %step, ptr noalias writeonly %out,
 ; IR-NOT: @llvm.memcpy
 ; IR: ret void
 ; ASM-LABEL: advance:
-; ASM: ret
+; ASM: {{ret|leave}}
   %value = load i32, ptr %in, align 1
   %wide = zext i16 %step to i32
   %sum = add i32 %value, %wide

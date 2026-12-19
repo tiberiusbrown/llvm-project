@@ -68,6 +68,50 @@ uint64_t getCalleeSavedSize(const MachineFrameInfo &MFI) {
   return MFI.getCalleeSavedInfo().size() * 2;
 }
 
+constexpr MCPhysReg CompactFrameRegisters[] = {AVM::R0, AVM::R1, AVM::R2,
+                                               AVM::R3};
+
+bool canUseCompactFrame(const MachineFrameInfo &MFI, uint64_t FixedSize) {
+  // ENTER takes 66 cycles against 76 for four pushes alone. LEAVE takes 160
+  // cycles against 182 for four pops and RET, even without an adjustment.
+  return isUInt<8>(FixedSize) &&
+         llvm::equal(MFI.getCalleeSavedInfo(), CompactFrameRegisters,
+                     [](const CalleeSavedInfo &Saved, MCPhysReg Reg) {
+                       return Saved.getReg() == Reg && !Saved.isSpilledToReg();
+                     });
+}
+
+template <typename Registers>
+MachineBasicBlock::iterator
+skipFrameRegisters(MachineBasicBlock::iterator MI,
+                   MachineBasicBlock::iterator End, unsigned Opcode,
+                   MachineInstr::MIFlag Flag, const Registers &Regs) {
+  for (MCPhysReg Reg : Regs) {
+    if (MI == End || MI->getOpcode() != Opcode || !MI->getFlag(Flag) ||
+        MI->isBundled() || MI->getOperand(0).getReg() != Reg)
+      return End;
+    ++MI;
+  }
+  return MI;
+}
+
+void emitCalleeSavedCFI(MachineBasicBlock &MBB, MachineBasicBlock::iterator MI,
+                        const AVMInstrInfo &TII, const MCRegisterInfo &MRI,
+                        MachineInstr::MIFlag Flag) {
+  // The prologue saves the callee-saved registers in reverse order, so the
+  // k-th save leaves its slot at CFA - (3 + 2k).
+  int64_t PushedOffset = AVM::ReturnAddressSize;
+  for (const CalleeSavedInfo &Info :
+       llvm::reverse(MBB.getParent()->getFrameInfo().getCalleeSavedInfo())) {
+    PushedOffset += 2;
+    emitCFI(
+        MBB, MI, DebugLoc(), TII,
+        MCCFIInstruction::createOffset(
+            nullptr, MRI.getDwarfRegNum(Info.getReg(), true), -PushedOffset),
+        Flag);
+  }
+}
+
 struct StackSlotSavings {
   std::array<double, 16> Compact{};
   std::array<double, 3> Short{};
@@ -157,17 +201,7 @@ void AVMFrameLowering::emitBodyFrameState(
     emitCFI(MBB, MI, DebugLoc(), TII,
             MCCFIInstruction::cfiDefCfaOffset(nullptr, CFAOffset),
             MachineInstr::NoFlags);
-  // The prologue pushes the callee-saved registers in reverse order, so the
-  // k-th push leaves its slot at CFA - (3 + 2k).
-  int64_t PushedOffset = AVM::ReturnAddressSize;
-  for (const CalleeSavedInfo &Info : llvm::reverse(MFI.getCalleeSavedInfo())) {
-    PushedOffset += 2;
-    emitCFI(
-        MBB, MI, DebugLoc(), TII,
-        MCCFIInstruction::createOffset(
-            nullptr, MRI->getDwarfRegNum(Info.getReg(), true), -PushedOffset),
-        MachineInstr::NoFlags);
-  }
+  emitCalleeSavedCFI(MBB, MI, TII, *MRI, MachineInstr::NoFlags);
 }
 
 void AVMFrameLowering::emitReturnFrameState(
@@ -210,6 +244,27 @@ void AVMFrameLowering::emitPrologue(MachineFunction &MF,
   const MCRegisterInfo *MRI = MF.getContext().getRegisterInfo();
 
   MachineBasicBlock::iterator MI = MBB.begin();
+  uint64_t CalleeSavedSize = getCalleeSavedSize(MFI);
+  assert(StackSize >= CalleeSavedSize && "invalid AVM callee-save frame size");
+  uint64_t FixedSize = StackSize - CalleeSavedSize;
+  if (!hasFP(MF) && canUseCompactFrame(MFI, FixedSize)) {
+    auto Body =
+        skipFrameRegisters(MI, MBB.end(), AVM::PUSH16, MachineInstr::FrameSetup,
+                           llvm::reverse(CompactFrameRegisters));
+    if (Body != MBB.end() && !Body->getFlag(MachineInstr::FrameSetup)) {
+      MBB.erase(MI, Body);
+      BuildMI(MBB, Body, Body->getDebugLoc(), TII.get(AVM::ENTER))
+          .addImm(FixedSize)
+          .setMIFlag(MachineInstr::FrameSetup);
+      // The first boundary after ENTER has the complete body frame.
+      emitCFI(
+          MBB, Body, DebugLoc(), TII,
+          MCCFIInstruction::cfiDefCfaOffset(nullptr, getCFAOffset(StackSize)),
+          MachineInstr::FrameSetup);
+      emitCalleeSavedCFI(MBB, Body, TII, *MRI, MachineInstr::FrameSetup);
+      return;
+    }
+  }
   int64_t CFAOffset = AVM::ReturnAddressSize;
   while (MI != MBB.end() && MI->getOpcode() == AVM::PUSH16 &&
          MI->getFlag(MachineInstr::FrameSetup)) {
@@ -226,10 +281,6 @@ void AVMFrameLowering::emitPrologue(MachineFunction &MF,
   }
   DebugLoc DL = MI == MBB.end() ? DebugLoc() : MI->getDebugLoc();
 
-  uint64_t CalleeSavedSize = getCalleeSavedSize(MFI);
-  assert(MFI.getStackSize() >= CalleeSavedSize &&
-         "invalid AVM callee-save frame size");
-  uint64_t FixedSize = MFI.getStackSize() - CalleeSavedSize;
   emitSPAdjustment(MBB, MI, DL, TII, -static_cast<int64_t>(FixedSize),
                    MachineInstr::FrameSetup, &CFAOffset);
 
@@ -250,7 +301,8 @@ void AVMFrameLowering::emitEpilogue(MachineFunction &MF,
   const MachineFrameInfo &MFI = MF.getFrameInfo();
   const AVMInstrInfo &TII = *MF.getSubtarget<AVMSubtarget>().getInstrInfo();
   const MCRegisterInfo *MRI = MF.getContext().getRegisterInfo();
-  MachineBasicBlock::iterator MI = MBB.getFirstTerminator();
+  auto Ret = MBB.getFirstTerminator();
+  auto MI = Ret;
   while (MI != MBB.begin()) {
     MachineBasicBlock::iterator Prev = std::prev(MI);
     if (Prev->getOpcode() != AVM::POP16 ||
@@ -261,17 +313,41 @@ void AVMFrameLowering::emitEpilogue(MachineFunction &MF,
   DebugLoc DL = MI == MBB.end() ? DebugLoc() : MI->getDebugLoc();
   auto FirstPop = MI;
 
+  uint64_t CalleeSavedSize = getCalleeSavedSize(MFI);
+  assert(MFI.getStackSize() >= CalleeSavedSize &&
+         "invalid AVM callee-save frame size");
+  uint64_t FixedSize = MFI.getStackSize() - CalleeSavedSize;
+  if (!hasFP(MF) && MBB.succ_empty() && !MBB.hasAddressTaken() &&
+      !MBB.isEHPad() && Ret != MBB.end() &&
+      Ret->getOpcode() == AVM::RET_PSEUDO && !Ret->isBundled() &&
+      canUseCompactFrame(MFI, FixedSize) &&
+      skipFrameRegisters(FirstPop, MBB.end(), AVM::POP16,
+                         MachineInstr::FrameDestroy,
+                         CompactFrameRegisters) == Ret &&
+      llvm::none_of(CompactFrameRegisters, [&](MCPhysReg Reg) {
+        return Ret->readsRegister(Reg, &TII.getRegisterInfo());
+      })) {
+    MBB.erase(FirstPop, Ret);
+    auto Leave = BuildMI(MBB, Ret, Ret->getDebugLoc(), TII.get(AVM::LEAVE))
+                     .addImm(FixedSize)
+                     .setMIFlags(Ret->getFlags())
+                     .setMIFlag(MachineInstr::FrameDestroy);
+    for (const MachineOperand &MO : Ret->implicit_operands())
+      if (!MO.isReg() || MO.getReg() != AVM::SP)
+        Leave.add(MO);
+    // The caller resumes immediately. There is no boundary in this function
+    // at which the registers are restored but the return record is still live.
+    MBB.erase(Ret);
+    return;
+  }
+
   if (hasFP(MF))
     BuildMI(MBB, MI, DL, TII.get(AVM::SETSP))
         .addReg(AVM::R3)
         .setMIFlag(MachineInstr::FrameDestroy);
 
-  uint64_t CalleeSavedSize = getCalleeSavedSize(MFI);
-  assert(MFI.getStackSize() >= CalleeSavedSize &&
-         "invalid AVM callee-save frame size");
   int64_t CFAOffset = getCFAOffset(MFI.getStackSize());
-  emitSPAdjustment(MBB, MI, DL, TII,
-                   static_cast<int64_t>(MFI.getStackSize() - CalleeSavedSize),
+  emitSPAdjustment(MBB, MI, DL, TII, static_cast<int64_t>(FixedSize),
                    MachineInstr::FrameDestroy,
                    hasFP(MF) ? nullptr : &CFAOffset);
   if (hasFP(MF)) {
