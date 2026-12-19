@@ -1,0 +1,326 @@
+# RUN: llc -mtriple=avm-unknown-arduboyfx -mcpu=avm1 -O2 \
+# RUN:   -run-pass=avm-branch-polarity -verify-machineinstrs %s -o - \
+# RUN:   | FileCheck %s --check-prefixes=CHECK,KEEP
+
+--- |
+  target triple = "avm-unknown-arduboyfx"
+  @data = internal global [3 x i8] zeroinitializer, align 1
+  @records = internal global [9 x i8] zeroinitializer, align 1
+  define i16 @sink_flag() { ret i16 0 }
+  define i16 @volatile_flag() { ret i16 0 }
+  define i16 @atomic_cell() { ret i16 0 }
+  define i16 @intervening_store() { ret i16 0 }
+  define i32 @flag_live_on_miss() { ret i32 0 }
+  define i16 @extra_predecessor() { ret i16 0 }
+  define i16 @three_records() { ret i16 0 }
+...
+---
+name: sink_flag
+tracksRegLiveness: true
+body: |
+  ; Read the flag only after the coordinate matches. Preserve the load MMO
+  ; and remove the flag register from the test block's live-ins.
+  ; CHECK-LABEL: name: sink_flag
+  ; CHECK:      bb.0:
+  ; CHECK-NOT:    ABS_LOAD8U_PSEUDO
+  ; CHECK:        $r6 = ABS_LOAD16_PSEUDO @data
+  ; CHECK-NEXT:   CMP16_PSEUDO killed $r6, $r4, implicit-def $cc
+  ; CHECK-NEXT:   BR_CC_PSEUDO %bb.3, 1, implicit $cc
+  ; CHECK:      bb.1:
+  ; CHECK:        liveins: $r4{{$}}
+  ; CHECK:        $r5 = ABS_LOAD8U_PSEUDO @data + 2 :: (dereferenceable load (s8) from `ptr getelementptr inbounds nuw (i8, ptr @data, i16 2)`)
+  ; CHECK-NEXT:   TST8_PSEUDO killed $r5, implicit-def $cc
+  ; CHECK-NEXT:   BR_CC_PSEUDO %bb.3, 0, implicit $cc
+  ; CHECK:      bb.2:
+  ; CHECK:        $r4 = LDI8_PSEUDO 0
+  ; CHECK-NEXT:   RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4
+  bb.0:
+    successors: %bb.3(0x20000000), %bb.1(0x60000000)
+    liveins: $r4
+    $r5 = ABS_LOAD8U_PSEUDO @data + 2 :: (dereferenceable load (s8) from `ptr getelementptr inbounds nuw (i8, ptr @data, i16 2)`)
+    $r6 = ABS_LOAD16_PSEUDO @data :: (dereferenceable load (s16) from @data, align 1)
+    CMP16_PSEUDO killed $r6, $r4, implicit-def $cc
+    BR_CC_PSEUDO %bb.3, 1, implicit $cc
+
+  bb.1:
+    successors: %bb.3(0x2aaaaaab), %bb.2(0x55555555)
+    liveins: $r4, $r5
+    TST8_PSEUDO killed $r5, implicit-def $cc
+    BR_CC_PSEUDO %bb.3, 0, implicit $cc
+
+  bb.2:
+    $r4 = LDI8_PSEUDO 0
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4
+
+  bb.3:
+    liveins: $r4
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4
+...
+---
+name: volatile_flag
+tracksRegLiveness: true
+body: |
+  ; KEEP-LABEL: name: volatile_flag
+  ; KEEP:      bb.0:
+  ; KEEP:        $r5 = ABS_LOAD8U_PSEUDO @data + 2 :: (volatile load
+  ; KEEP:        CMP16_PSEUDO
+  bb.0:
+    successors: %bb.3(0x20000000), %bb.1(0x60000000)
+    liveins: $r4
+    $r5 = ABS_LOAD8U_PSEUDO @data + 2 :: (volatile load (s8) from @data + 2)
+    $r6 = ABS_LOAD16_PSEUDO @data :: (load (s16) from @data, align 1)
+    CMP16_PSEUDO killed $r6, $r4, implicit-def $cc
+    BR_CC_PSEUDO %bb.3, 1, implicit $cc
+
+  bb.1:
+    successors: %bb.3(0x2aaaaaab), %bb.2(0x55555555)
+    liveins: $r4, $r5
+    TST8_PSEUDO killed $r5, implicit-def $cc
+    BR_CC_PSEUDO %bb.3, 0, implicit $cc
+
+  bb.2:
+    $r4 = LDI8_PSEUDO 0
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4
+
+  bb.3:
+    liveins: $r4
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4
+...
+---
+name: atomic_cell
+tracksRegLiveness: true
+body: |
+  ; KEEP-LABEL: name: atomic_cell
+  ; KEEP:      bb.0:
+  ; KEEP:        $r5 = ABS_LOAD8U_PSEUDO @data + 2
+  ; KEEP-NEXT:   $r6 = ABS_LOAD16_PSEUDO @data :: (load monotonic
+  bb.0:
+    successors: %bb.3(0x20000000), %bb.1(0x60000000)
+    liveins: $r4
+    $r5 = ABS_LOAD8U_PSEUDO @data + 2 :: (load (s8) from @data + 2)
+    $r6 = ABS_LOAD16_PSEUDO @data :: (load monotonic (s16) from @data, align 1)
+    CMP16_PSEUDO killed $r6, $r4, implicit-def $cc
+    BR_CC_PSEUDO %bb.3, 1, implicit $cc
+
+  bb.1:
+    successors: %bb.3(0x2aaaaaab), %bb.2(0x55555555)
+    liveins: $r4, $r5
+    TST8_PSEUDO killed $r5, implicit-def $cc
+    BR_CC_PSEUDO %bb.3, 0, implicit $cc
+
+  bb.2:
+    $r4 = LDI8_PSEUDO 0
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4
+
+  bb.3:
+    liveins: $r4
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4
+...
+---
+name: intervening_store
+tracksRegLiveness: true
+body: |
+  ; KEEP-LABEL: name: intervening_store
+  ; KEEP:      bb.0:
+  ; KEEP:        $r5 = ABS_LOAD8U_PSEUDO @data + 2
+  ; KEEP-NEXT:   ABS_STORE8_PSEUDO @data + 2, $r4
+  bb.0:
+    successors: %bb.3(0x20000000), %bb.1(0x60000000)
+    liveins: $r4
+    $r5 = ABS_LOAD8U_PSEUDO @data + 2 :: (load (s8) from @data + 2)
+    ABS_STORE8_PSEUDO @data + 2, $r4 :: (store (s8) into @data + 2)
+    $r6 = ABS_LOAD16_PSEUDO @data :: (load (s16) from @data, align 1)
+    CMP16_PSEUDO killed $r6, $r4, implicit-def $cc
+    BR_CC_PSEUDO %bb.3, 1, implicit $cc
+
+  bb.1:
+    successors: %bb.3(0x2aaaaaab), %bb.2(0x55555555)
+    liveins: $r4, $r5
+    TST8_PSEUDO killed $r5, implicit-def $cc
+    BR_CC_PSEUDO %bb.3, 0, implicit $cc
+
+  bb.2:
+    $r4 = LDI8_PSEUDO 0
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4
+
+  bb.3:
+    liveins: $r4
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4
+...
+---
+name: flag_live_on_miss
+tracksRegLiveness: true
+body: |
+  ; The returned register pair overlaps the flag register.
+  ; KEEP-LABEL: name: flag_live_on_miss
+  ; KEEP:      bb.0:
+  ; KEEP:        $r5 = ABS_LOAD8U_PSEUDO @data + 2
+  ; KEEP:        CMP16_PSEUDO
+  bb.0:
+    successors: %bb.3(0x20000000), %bb.1(0x60000000)
+    liveins: $r4
+    $r5 = ABS_LOAD8U_PSEUDO @data + 2 :: (load (s8) from @data + 2)
+    $r6 = ABS_LOAD16_PSEUDO @data :: (load (s16) from @data, align 1)
+    CMP16_PSEUDO killed $r6, $r4, implicit-def $cc
+    BR_CC_PSEUDO %bb.3, 1, implicit $cc
+
+  bb.1:
+    successors: %bb.3(0x2aaaaaab), %bb.2(0x55555555)
+    liveins: $r4, $r5
+    TST8_PSEUDO $r5, implicit-def $cc
+    BR_CC_PSEUDO %bb.3, 0, implicit $cc
+
+  bb.2:
+    $r4 = LDI8_PSEUDO 0
+    $r5 = LDI8_PSEUDO 0
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4r5
+
+  bb.3:
+    liveins: $r4r5
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4r5
+...
+---
+name: extra_predecessor
+tracksRegLiveness: true
+body: |
+  ; The incoming flag from bb.3 is independent of the load in bb.0.
+  ; KEEP-LABEL: name: extra_predecessor
+  ; KEEP:      bb.0:
+  ; KEEP:        $r5 = ABS_LOAD8U_PSEUDO @data + 2
+  ; KEEP:        CMP16_PSEUDO
+  bb.0:
+    successors: %bb.3(0x20000000), %bb.1(0x60000000)
+    liveins: $r4
+    $r5 = ABS_LOAD8U_PSEUDO @data + 2 :: (load (s8) from @data + 2)
+    $r6 = ABS_LOAD16_PSEUDO @data :: (load (s16) from @data, align 1)
+    CMP16_PSEUDO killed $r6, $r4, implicit-def $cc
+    BR_CC_PSEUDO %bb.3, 1, implicit $cc
+
+  bb.1:
+    successors: %bb.3(0x2aaaaaab), %bb.2(0x55555555)
+    liveins: $r5
+    TST8_PSEUDO killed $r5, implicit-def $cc
+    BR_CC_PSEUDO %bb.3, 0, implicit $cc
+
+  bb.2:
+    $r4 = LDI8_PSEUDO 0
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4
+
+  bb.3:
+    successors: %bb.1
+    $r5 = LDI8_PSEUDO 1
+    JMP_PSEUDO %bb.1
+...
+---
+name: three_records
+tracksRegLiveness: true
+body: |
+  ; Coordinate mismatches fall through to the next comparison. A clear flag
+  ; branches back to that comparison, and a set flag returns its record index.
+  ; CHECK-LABEL: name: three_records
+  ; CHECK:      bb.0:
+  ; CHECK-NOT:    ABS_LOAD8U_PSEUDO
+  ; CHECK:        $r6 = ABS_LOAD16_PSEUDO @records ::
+  ; CHECK-NEXT:   CMP16_PSEUDO killed $r6, $r4, implicit-def $cc
+  ; CHECK-NEXT:   BR_CC_PSEUDO %[[FLAG0:bb\.[0-9]+]], 0, implicit $cc
+  ; CHECK-NEXT: {{^ +$}}
+  ; CHECK-NEXT: [[GUARD1:bb\.[0-9]+]]:
+  ; CHECK-NOT:    ABS_LOAD8U_PSEUDO
+  ; CHECK:        $r6 = ABS_LOAD16_PSEUDO @records + 3
+  ; CHECK-NEXT:   CMP16_PSEUDO killed $r6, $r4, implicit-def $cc
+  ; CHECK-NEXT:   BR_CC_PSEUDO %[[FLAG1:bb\.[0-9]+]], 0, implicit $cc
+  ; CHECK-NEXT: {{^ +$}}
+  ; CHECK-NEXT: [[GUARD2:bb\.[0-9]+]]:
+  ; CHECK-NOT:    ABS_LOAD8U_PSEUDO
+  ; CHECK:        $r6 = ABS_LOAD16_PSEUDO @records + 6
+  ; CHECK-NEXT:   CMP16_PSEUDO killed $r6, $r4, implicit-def $cc
+  ; CHECK-NEXT:   BR_CC_PSEUDO %[[FLAG2:bb\.[0-9]+]], 0, implicit $cc
+  ; CHECK-NEXT: {{^ +$}}
+  ; CHECK-NEXT: [[MISS:bb\.[0-9]+]]:
+  ; CHECK:        $r4 = LDI8_PSEUDO 3
+  ; CHECK-NEXT:   RET_PSEUDO
+  ; CHECK-NEXT: {{^ +$}}
+  ; CHECK-NEXT: [[FLAG0]]:
+  ; CHECK:        $r5 = ABS_LOAD8U_PSEUDO @records + 2
+  ; CHECK-NEXT:   TST8_PSEUDO killed $r5, implicit-def $cc
+  ; CHECK-NEXT:   BR_CC_PSEUDO %[[GUARD1]], 0, implicit $cc
+  ; CHECK-NEXT: {{^ +$}}
+  ; CHECK-NEXT: {{bb\.[0-9]+}}:
+  ; CHECK:        $r4 = LDI8_PSEUDO 0
+  ; CHECK-NEXT:   RET_PSEUDO
+  ; CHECK-NEXT: {{^ +$}}
+  ; CHECK-NEXT: [[FLAG1]]:
+  ; CHECK:        $r5 = ABS_LOAD8U_PSEUDO @records + 5
+  ; CHECK-NEXT:   TST8_PSEUDO killed $r5, implicit-def $cc
+  ; CHECK-NEXT:   BR_CC_PSEUDO %[[GUARD2]], 0, implicit $cc
+  ; CHECK-NEXT: {{^ +$}}
+  ; CHECK-NEXT: {{bb\.[0-9]+}}:
+  ; CHECK:        $r4 = LDI8_PSEUDO 1
+  ; CHECK-NEXT:   RET_PSEUDO
+  ; CHECK-NEXT: {{^ +$}}
+  ; CHECK-NEXT: [[FLAG2]]:
+  ; CHECK:        $r5 = ABS_LOAD8U_PSEUDO @records + 8
+  ; CHECK-NEXT:   TST8_PSEUDO killed $r5, implicit-def $cc
+  ; CHECK-NEXT:   BR_CC_PSEUDO %[[MISS]], 0, implicit $cc
+  ; CHECK-NEXT: {{^ +$}}
+  ; CHECK-NEXT: {{bb\.[0-9]+}}:
+  ; CHECK:        $r4 = LDI8_PSEUDO 2
+  ; CHECK-NEXT:   RET_PSEUDO
+  bb.0:
+    successors: %bb.3(0x20000000), %bb.1(0x60000000)
+    liveins: $r4
+    $r5 = ABS_LOAD8U_PSEUDO @records + 2 :: (load (s8) from @records + 2)
+    $r6 = ABS_LOAD16_PSEUDO @records :: (load (s16) from @records, align 1)
+    CMP16_PSEUDO killed $r6, $r4, implicit-def $cc
+    BR_CC_PSEUDO %bb.3, 1, implicit $cc
+
+  bb.1:
+    successors: %bb.3(0x2aaaaaab), %bb.2(0x55555555)
+    liveins: $r4, $r5
+    TST8_PSEUDO killed $r5, implicit-def $cc
+    BR_CC_PSEUDO %bb.3, 0, implicit $cc
+
+  bb.2:
+    $r4 = LDI8_PSEUDO 0
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4
+
+  bb.3:
+    successors: %bb.6(0x20000000), %bb.4(0x60000000)
+    liveins: $r4
+    $r5 = ABS_LOAD8U_PSEUDO @records + 5 :: (load (s8) from @records + 5)
+    $r6 = ABS_LOAD16_PSEUDO @records + 3 :: (load (s16) from @records + 3, align 1)
+    CMP16_PSEUDO killed $r6, $r4, implicit-def $cc
+    BR_CC_PSEUDO %bb.6, 1, implicit $cc
+
+  bb.4:
+    successors: %bb.6(0x2aaaaaab), %bb.5(0x55555555)
+    liveins: $r4, $r5
+    TST8_PSEUDO killed $r5, implicit-def $cc
+    BR_CC_PSEUDO %bb.6, 0, implicit $cc
+
+  bb.5:
+    $r4 = LDI8_PSEUDO 1
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4
+
+  bb.6:
+    successors: %bb.9(0x20000000), %bb.7(0x60000000)
+    liveins: $r4
+    $r5 = ABS_LOAD8U_PSEUDO @records + 8 :: (load (s8) from @records + 8)
+    $r6 = ABS_LOAD16_PSEUDO @records + 6 :: (load (s16) from @records + 6, align 1)
+    CMP16_PSEUDO killed $r6, $r4, implicit-def $cc
+    BR_CC_PSEUDO %bb.9, 1, implicit $cc
+
+  bb.7:
+    successors: %bb.9(0x2aaaaaab), %bb.8(0x55555555)
+    liveins: $r5
+    TST8_PSEUDO killed $r5, implicit-def $cc
+    BR_CC_PSEUDO %bb.9, 0, implicit $cc
+
+  bb.8:
+    $r4 = LDI8_PSEUDO 2
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4
+
+  bb.9:
+    $r4 = LDI8_PSEUDO 3
+    RET_PSEUDO implicit-def dead $sp, implicit $sp, implicit $r4
+...

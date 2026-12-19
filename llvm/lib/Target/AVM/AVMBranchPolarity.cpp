@@ -7,7 +7,9 @@
 #include "MCTargetDesc/AVMConditionOpcodes.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/CodeGen/MachineBranchProbabilityInfo.h"
+#include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
+#include "llvm/CodeGen/MachineRegisterInfo.h"
 #include "llvm/InitializePasses.h"
 
 using namespace llvm;
@@ -89,6 +91,122 @@ static bool placeSharedReturn(MachineFunction &MF, const AVMInstrInfo &TII,
   return false;
 }
 
+static bool isSimpleGlobalLoad(const MachineInstr &MI, unsigned Opcode) {
+  if (MI.getOpcode() != Opcode || MI.getNumOperands() != 2 ||
+      !MI.getOperand(1).isGlobal() || !MI.hasOneMemOperand() || MI.isBundled())
+    return false;
+  const auto *MMO = *MI.memoperands_begin();
+  return MMO->getAddrSpace() == 0 && !MMO->isVolatile() && !MMO->isAtomic();
+}
+
+// The DAG can speculate a second field load above a short-circuit test.
+// Delay that load until the first field matches. The only instructions it
+// can cross are an independent load, the comparison and the branch.
+static bool sinkGuardedByte(MachineBasicBlock &Guard,
+                            const AVMRegisterInfo &TRI) {
+  MachineBasicBlock *Check = Guard.getNextNode();
+  auto Branch = Guard.getLastNonDebugInstr();
+  if (!Check || Check->pred_size() != 1 || !Guard.isSuccessor(Check) ||
+      Check->hasAddressTaken() || Check->isEHPad() || Guard.succ_size() != 2 ||
+      Branch == Guard.end() || Branch != Guard.getFirstTerminator() ||
+      Branch->getOpcode() != AVM::BR_CC_PSEUDO || Branch->isBundled() ||
+      !Branch->getOperand(0).isMBB() ||
+      Branch->getOperand(1).getImm() != AVMCC::NE)
+    return false;
+  MachineBasicBlock *Miss = Branch->getOperand(0).getMBB();
+  if (Miss == Check || !Guard.isSuccessor(Miss))
+    return false;
+  auto Test = Check->begin();
+  if (Test == Check->end() || Test->getOpcode() != AVM::TST8_PSEUDO ||
+      Test->isBundled() || Test->getOperand(0).isUndef())
+    return false;
+  Register Reg = Test->getOperand(0).getReg();
+  if (!Check->isLiveIn(Reg))
+    return false;
+  for (const auto &LI : Miss->liveins())
+    if (TRI.regsOverlap(LI.PhysReg, Reg))
+      return false;
+  auto I = Branch;
+  while (I != Guard.begin()) {
+    MachineInstr &MI = *--I;
+    if (MI.isBundled() || MI.readsRegister(Reg, &TRI))
+      return false;
+    if (MI.modifiesRegister(Reg, &TRI)) {
+      if (!isSimpleGlobalLoad(MI, AVM::ABS_LOAD8U_PSEUDO) ||
+          MI.getOperand(0).getReg() != Reg || MI.peekDebugInstrNum())
+        return false;
+      Check->splice(Test, &Guard, I);
+      Check->removeLiveIn(Reg);
+      return true;
+    }
+    if (!MI.isDebugInstr() && MI.getOpcode() != AVM::CMP16_PSEUDO &&
+        !isSimpleGlobalLoad(MI, AVM::ABS_LOAD16_PSEUDO))
+      return false;
+  }
+  return false;
+}
+
+// In an unrolled linear search, at most one candidate returns. Keep the
+// repeated key comparisons contiguous and place the flag tests and their
+// private returns out of line. A matching key with a clear flag must still
+// resume the search at the next candidate.
+static bool optimizeRecordSearches(MachineFunction &MF,
+                                   const AVMInstrInfo &TII) {
+  if (MF.empty() || !MF.getRegInfo().tracksLiveness() ||
+      MF.getFunction().hasOptNone())
+    return false;
+  SmallVector<MachineBasicBlock *, 8> Guards;
+  bool Changed = false;
+  for (MachineBasicBlock &Guard : MF) {
+    if (!sinkGuardedByte(Guard, TII.getRegisterInfo()))
+      continue;
+    Changed = true;
+    MachineBasicBlock *Check = Guard.getNextNode();
+    MachineBasicBlock *Hit = Check->getNextNode();
+    auto Branch = Guard.getLastNonDebugInstr();
+    auto Flag = Check->getLastNonDebugInstr();
+    if (!Hit || Hit->pred_size() != 1 || !Check->isSuccessor(Hit) ||
+        !Hit->succ_empty() || Hit->hasAddressTaken() || Hit->isEHPad() ||
+        Check->size() != 3 || Check->succ_size() != 2 ||
+        Flag->getOpcode() != AVM::BR_CC_PSEUDO ||
+        !Flag->getOperand(0).isMBB() ||
+        Flag->getOperand(1).getImm() != AVMCC::EQ ||
+        Flag->getOperand(0).getMBB() != Branch->getOperand(0).getMBB() ||
+        Hit->getNextNode() != Branch->getOperand(0).getMBB() ||
+        Hit->size() != 2 || Hit->front().getOpcode() != AVM::LDI8_PSEUDO ||
+        Hit->back().getOpcode() != AVM::RET_PSEUDO ||
+        !Check->sameSection(&MF.back()) || !Hit->sameSection(&MF.back()))
+      continue;
+    Guards.push_back(&Guard);
+  }
+  if (MF.getFunction().hasOptSize() || MF.getFrameInfo().getStackSize() ||
+      Guards.size() < 3 || MF.back().empty() || !MF.back().back().isBarrier())
+    return Changed;
+  ArrayRef<MachineBasicBlock *> Remaining(Guards);
+  while (!Remaining.empty()) {
+    unsigned Length = 1;
+    while (
+        Length < Remaining.size() &&
+        Remaining[Length - 1]->getLastNonDebugInstr()->getOperand(0).getMBB() ==
+            Remaining[Length])
+      ++Length;
+    auto Chain = Remaining.take_front(Length);
+    Remaining = Remaining.drop_front(Length);
+    if (Length < 3)
+      continue;
+    for (MachineBasicBlock *Guard : Chain) {
+      auto Branch = Guard->getLastNonDebugInstr();
+      MachineBasicBlock *Check = Guard->getNextNode();
+      MachineBasicBlock *Hit = Check->getNextNode();
+      Branch->getOperand(0).setMBB(Check);
+      Branch->getOperand(1).setImm(AVMCC::EQ);
+      Check->moveAfter(&MF.back());
+      Hit->moveAfter(Check);
+    }
+  }
+  return Changed;
+}
+
 class AVMBranchPolarity final : public MachineFunctionPass {
 public:
   static char ID;
@@ -107,6 +225,7 @@ public:
         getAnalysis<MachineBranchProbabilityInfoWrapperPass>().getMBPI();
 
     bool Changed = placeSharedReturn(MF, TII, MBPI);
+    Changed |= optimizeRecordSearches(MF, TII);
     for (MachineBasicBlock &MBB : MF) {
       if (MBB.succ_size() != 2)
         continue;
