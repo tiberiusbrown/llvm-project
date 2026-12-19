@@ -106,6 +106,7 @@ static bool reduceUnitStrideLoop(Loop *L, ScalarEvolution &SE,
   SmallVector<Instruction *, 8> Worklist;
   DenseMap<Instruction *, unsigned> PointerOperands;
   const SCEVAddRecExpr *Base = nullptr;
+  const SCEVAddRecExpr *Second = nullptr;
   int64_t Stride = 0;
   for (Instruction &I : *Header) {
     Value *Pointer;
@@ -145,9 +146,18 @@ static bool reduceUnitStrideLoop(Loop *L, ScalarEvolution &SE,
         return false;
     }
     const auto *Offset = dyn_cast<SCEVConstant>(SE.getMinusSCEV(AR, Base));
-    if (!Offset || Offset->getAPInt().getSExtValue() < -32 ||
-        Offset->getAPInt().getSExtValue() > 223)
+    if (!Offset) {
+      // A second pointer replaces the second base-plus-index computation.
+      // Both streams must advance at the same rate. The memory operations
+      // remain in place, so the two bases need not be disjoint.
+      if (CarriedWords > 2 || (Second && Second != AR) ||
+          AR->getStepRecurrence(SE) != Base->getStepRecurrence(SE))
+        return false;
+      Second = AR;
+    } else if (Offset->getAPInt().getSExtValue() < -32 ||
+               Offset->getAPInt().getSExtValue() > 223) {
       return false;
+    }
     Uses.push_back({&I, AR});
     PointerOperands[&I] = Operand;
     if (auto *Address = dyn_cast<Instruction>(Pointer))
@@ -155,6 +165,23 @@ static bool reduceUnitStrideLoop(Loop *L, ScalarEvolution &SE,
   }
   if (Uses.size() < 3)
     return false;
+  if (Second) {
+    // Only pay for another live pointer when both bases are repeatedly
+    // accessed and their last accesses can use a native postincrement.
+    unsigned FirstUses = 0;
+    for (const AddressUse &U : Uses) {
+      if (U.Recurrence != Base && U.Recurrence != Second)
+        return false;
+      Type *Ty = isa<LoadInst>(U.Memory)
+                     ? U.Memory->getType()
+                     : cast<StoreInst>(U.Memory)->getValueOperand()->getType();
+      if (Ty->getIntegerBitWidth() != Stride * 8)
+        return false;
+      FirstUses += U.Recurrence == Base;
+    }
+    if (FirstUses < 2 || Uses.size() - FirstUses < 2)
+      return false;
+  }
   while (!Worklist.empty()) {
     Instruction *I = Worklist.pop_back_val();
     if (I->getParent() != Header || isa<PHINode>(I) ||
@@ -184,6 +211,11 @@ static bool reduceUnitStrideLoop(Loop *L, ScalarEvolution &SE,
     }
 
   SCEVExpander Expander(SE, "avm.stream", /*PreserveLCSSA=*/true);
+  if (!Expander.isSafeToExpandAt(Base->getStart(),
+                                 Preheader->getTerminator()) ||
+      (Second && !Expander.isSafeToExpandAt(Second->getStart(),
+                                            Preheader->getTerminator())))
+    return false;
   Type *PointerTy =
       Uses.front()
           .Memory->getOperand(PointerOperands.lookup(Uses.front().Memory))
@@ -194,17 +226,29 @@ static bool reduceUnitStrideLoop(Loop *L, ScalarEvolution &SE,
   Value *End = PreBuilder.CreateGEP(PreBuilder.getInt8Ty(), Start,
                                     PreBuilder.getInt16(TripCount * Stride),
                                     "avm.stream.end");
-  auto *Pointer = PHINode::Create(PointerTy, 2, "avm.stream.ptr",
-                                  Header->getFirstInsertionPt());
-  Pointer->addIncoming(Start, Preheader);
   IRBuilder<> B(Branch);
-  Value *Next = B.CreateGEP(B.getInt8Ty(), Pointer, B.getInt16(Stride),
-                            "avm.stream.next");
-  Pointer->addIncoming(Next, Header);
+  auto MakeStream = [&](Value *Initial) {
+    auto *Pointer = PHINode::Create(PointerTy, 2, "avm.stream.ptr",
+                                    Header->getFirstInsertionPt());
+    Pointer->addIncoming(Initial, Preheader);
+    Value *Next = B.CreateGEP(B.getInt8Ty(), Pointer, B.getInt16(Stride),
+                              "avm.stream.next");
+    Pointer->addIncoming(Next, Header);
+    return Pointer;
+  };
+  PHINode *Pointer = MakeStream(Start);
+  PHINode *Other =
+      Second ? MakeStream(Expander.expandCodeFor(Second->getStart(), PointerTy,
+                                                 Preheader->getTerminator()))
+             : nullptr;
   SmallVector<WeakTrackingVH, 4> DeadAddresses;
   for (const AddressUse &U : Uses) {
     unsigned Operand = PointerOperands.lookup(U.Memory);
     DeadAddresses.push_back(U.Memory->getOperand(Operand));
+    if (Second) {
+      U.Memory->setOperand(Operand, U.Recurrence == Base ? Pointer : Other);
+      continue;
+    }
     const auto *Offset =
         cast<SCEVConstant>(SE.getMinusSCEV(U.Recurrence, Base));
     IRBuilder<> MemoryBuilder(U.Memory);
@@ -213,6 +257,7 @@ static bool reduceUnitStrideLoop(Loop *L, ScalarEvolution &SE,
         MemoryBuilder.getInt16(Offset->getAPInt().getSExtValue()), "avm.field");
     U.Memory->setOperand(Operand, Address);
   }
+  Value *Next = Pointer->getIncomingValueForBlock(Header);
   Value *Condition = Branch->getSuccessor(0) == Header
                          ? B.CreateICmpNE(Next, End)
                          : B.CreateICmpEQ(Next, End);
