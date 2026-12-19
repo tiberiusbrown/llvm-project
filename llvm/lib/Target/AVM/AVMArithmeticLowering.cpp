@@ -4,6 +4,7 @@
 
 #include "AVMCostModel.h"
 #include "AVMISelLoweringUtils.h"
+#include "AVMMachineFunctionInfo.h"
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/SelectionDAG.h"
 #include "llvm/IR/IntrinsicsAVM.h"
@@ -192,12 +193,20 @@ SDValue AVMTargetLowering::LowerI32Shift(SDValue Op, SelectionDAG &DAG) const {
     return makeLibCall(DAG, LC, MVT::i32, Ops, CallOptions, DL).first;
   };
 
-  if (!CountNode &&
-      DAG.computeKnownBits(Op.getOperand(1)).getMaxValue().ult(32)) {
-    // Prove the full count range before narrowing it: wide, unproven counts
-    // retain the helper. Known zero/sign words fold out of these native word
-    // shifts, as do carries which the input's known bits cannot reach.
+  if (!CountNode) {
     KnownBits KnownCount = DAG.computeKnownBits(Op.getOperand(1));
+    // An ordinary LLVM shift by 32 or more is poison. Bit 4 selects the
+    // source word and bits 0-3 select the shift within it, so higher bits
+    // cannot affect a defined result. Keep the original full count on
+    // the helper path, including for shifts introduced by legalization.
+    if (!KnownCount.getMaxValue().ult(32)) {
+      MachineFunction &MF = DAG.getMachineFunction();
+      if (DAG.getOptLevel() == CodeGenOptLevel::None ||
+          MF.getFunction().hasOptSize() ||
+          !MF.getInfo<AVMMachineFunctionInfo>()->shouldInlineVariableShifts(
+              MF.getFunction()))
+        return EmitLibCall();
+    }
     bool SmallOnly = KnownCount.getMaxValue().ult(16);
     bool LargeOnly = KnownCount.getMinValue().uge(16);
     SDValue Count = DAG.getZExtOrTrunc(Op.getOperand(1), DL, MVT::i16);
@@ -268,9 +277,6 @@ SDValue AVMTargetLowering::LowerI32Shift(SDValue Op, SelectionDAG &DAG) const {
         DAG.getSelectCC(DL, WordBit, Zero, LargeHigh, SmallHigh, ISD::SETNE);
     return BuildI32FromWords(NewLow, NewHigh, DL, DAG);
   }
-
-  if (!CountNode)
-    return EmitLibCall();
 
   uint64_t Count = CountNode->getZExtValue();
   if (Count >= 32)

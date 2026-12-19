@@ -28,13 +28,6 @@ define i32 @ashr32_16(i32 %value) {
   ret i32 %result
 }
 
-define i32 @lshr32_variable(i32 %value, i32 %count) {
-; CHECK-LABEL: lshr32_variable:
-; CHECK:       {{call|jmp}}{{8|16|f?}} __avm_lshrsi3
-  %result = lshr i32 %value, %count
-  ret i32 %result
-}
-
 define i32 @shl_zext16(i16 %value) {
 ; CHECK-LABEL: shl_zext16:
 ; CHECK-NOT:   call

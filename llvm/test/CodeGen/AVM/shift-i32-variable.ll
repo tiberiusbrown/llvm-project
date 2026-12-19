@@ -1,5 +1,11 @@
-; RUN: llc -mtriple=avm -O0 -verify-machineinstrs %s -o - | FileCheck %s
-; RUN: llc -mtriple=avm -O2 -verify-machineinstrs %s -o - | FileCheck %s
+; RUN: llc -mtriple=avm -O0 -verify-machineinstrs %s -o - \
+; RUN:   | FileCheck %s --check-prefixes=CHECK,O0
+; RUN: llc -mtriple=avm -O1 -verify-machineinstrs %s -o - \
+; RUN:   | FileCheck %s --check-prefixes=CHECK,SPEED \
+; RUN:       --implicit-check-not="{{(call|jmp)[[:alnum:]]*}} __avm_"
+; RUN: llc -mtriple=avm -O2 -verify-machineinstrs %s -o - \
+; RUN:   | FileCheck %s --check-prefixes=CHECK,SPEED \
+; RUN:       --implicit-check-not="{{(call|jmp)[[:alnum:]]*}} __avm_"
 ; RUN: llc -mtriple=avm -O2 -verify-machineinstrs -filetype=obj %s -o %t.o
 
 ; All native word counts must stay in 0..15, including a zero carry when the
@@ -173,31 +179,45 @@ define i32 @arithmetic_full(i32 %x, i32 %count) {
   ret i32 %r
 }
 
-; Unbounded counts retain the helper, including counts with unknown high bits.
+; Unbounded counts use native shifts when optimizing for speed. An LLVM
+; shift by 32 or more is poison, so only the low five bits matter.
 define i32 @left_unbounded(i32 %x, i32 %n) {
 ; CHECK-LABEL: left_unbounded:
-; CHECK: {{call|jmp}} __avm_ashlsi3
+; O0: {{call|jmp}} __avm_ashlsi3
+; SPEED-DAG: shl16v
+; SPEED-DAG: lsr16v
+; SPEED-DAG: cmov.ne
+; SPEED: ret
   %r = shl i32 %x, %n
   ret i32 %r
 }
 
 define i32 @logical_unbounded(i32 %x, i32 %n) {
 ; CHECK-LABEL: logical_unbounded:
-; CHECK: {{call|jmp}} __avm_lshrsi3
+; O0: {{call|jmp}} __avm_lshrsi3
+; SPEED-DAG: shl16v
+; SPEED-DAG: lsr16v
+; SPEED-DAG: cmov.ne
+; SPEED: ret
   %r = lshr i32 %x, %n
   ret i32 %r
 }
 
 define i32 @arithmetic_unbounded(i32 %x, i32 %n) {
 ; CHECK-LABEL: arithmetic_unbounded:
-; CHECK: {{call|jmp}} __avm_ashrsi3
+; O0: {{call|jmp}} __avm_ashrsi3
+; SPEED-DAG: shl16v
+; SPEED-DAG: lsr16v
+; SPEED-DAG: asr16v
+; SPEED-DAG: cmov.ne
+; SPEED: ret
   %r = ashr i32 %x, %n
   ret i32 %r
 }
 
-; Legalized counts may be i16, but all i32 shift helpers take an i32 count.
-; The high argument word must be initialized even when the input is narrow.
-define i32 @narrow_count_shl(i32 %value, i16 %count) nounwind {
+; Size-optimized functions retain the helpers. The helpers take an i32 count,
+; so the high argument word must be initialized even when the input is i16.
+define i32 @narrow_count_shl(i32 %value, i16 %count) nounwind optsize {
 ; CHECK-LABEL: narrow_count_shl:
 ; CHECK: xor r7, r7
 ; CHECK: {{call|jmp}} __avm_ashlsi3
@@ -206,7 +226,7 @@ define i32 @narrow_count_shl(i32 %value, i16 %count) nounwind {
   ret i32 %result
 }
 
-define i32 @narrow_count_lshr(i32 %value, i16 %count) nounwind {
+define i32 @narrow_count_lshr(i32 %value, i16 %count) nounwind optsize {
 ; CHECK-LABEL: narrow_count_lshr:
 ; CHECK: xor r7, r7
 ; CHECK: {{call|jmp}} __avm_lshrsi3
@@ -215,7 +235,7 @@ define i32 @narrow_count_lshr(i32 %value, i16 %count) nounwind {
   ret i32 %result
 }
 
-define i32 @narrow_count_ashr(i32 %value, i16 %count) nounwind {
+define i32 @narrow_count_ashr(i32 %value, i16 %count) nounwind optsize {
 ; CHECK-LABEL: narrow_count_ashr:
 ; CHECK: xor r7, r7
 ; CHECK: {{call|jmp}} __avm_ashrsi3

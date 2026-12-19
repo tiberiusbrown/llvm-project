@@ -7,6 +7,7 @@
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/InstrTypes.h"
 #include "llvm/IR/Metadata.h"
+#include <optional>
 
 namespace llvm {
 class AVMMachineFunctionInfo final : public MachineFunctionInfo {
@@ -14,6 +15,7 @@ class AVMMachineFunctionInfo final : public MachineFunctionInfo {
 
   Register SRetReturnReg;
   int VarArgsFrameIndex = 0;
+  std::optional<bool> InlineVariableShifts;
   struct StackInfo {
     const MDNode *Targets;
     unsigned Flags, Gap;
@@ -28,6 +30,8 @@ public:
   void setSRetReturnReg(Register Reg) { SRetReturnReg = Reg; }
   int getVarArgsFrameIndex() const { return VarArgsFrameIndex; }
   void setVarArgsFrameIndex(int Index) { VarArgsFrameIndex = Index; }
+
+  bool shouldInlineVariableShifts(const Function &F);
 
   // Zero means unknown. IDs survive machine block duplication and tail-call
   // rewrites without adding operands to the actual machine instructions.

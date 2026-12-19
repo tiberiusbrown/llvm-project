@@ -62,7 +62,7 @@ define i32 @integer_bswap(i32 %value) {
   ret i32 %result
 }
 
-define i32 @integer_helpers(i32 %a, i32 %b, i16 %count) {
+define i32 @integer_helpers(i32 %a, i32 %b, i16 %count) optsize {
 ; CHECK-LABEL: integer_helpers:
 ; CHECK:       call __avm_mulsi3
 ; CHECK:       call __avm_udivsi3
@@ -95,14 +95,14 @@ define i32 @unsigned_remainder_helper(i32 %a, i32 %b) {
   ret i32 %result
 }
 
-define i32 @left_shift_helper(i32 %value, i32 %count) {
+define i32 @left_shift_helper(i32 %value, i32 %count) optsize {
 ; CHECK-LABEL: left_shift_helper:
 ; CHECK:       jmp __avm_ashlsi3
   %result = shl i32 %value, %count
   ret i32 %result
 }
 
-define i32 @arithmetic_shift_helper(i32 %value, i32 %count) {
+define i32 @arithmetic_shift_helper(i32 %value, i32 %count) optsize {
 ; CHECK-LABEL: arithmetic_shift_helper:
 ; CHECK:       jmp __avm_ashrsi3
   %result = ashr i32 %value, %count
