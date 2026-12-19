@@ -2,6 +2,7 @@
 
 #include "AVMLatePeephole.h"
 #include "AVM.h"
+#include "AVMCostModel.h"
 #include "AVMInstrInfo.h"
 #include "AVMRegisterRange.h"
 #include "AVMSubtarget.h"
@@ -715,6 +716,151 @@ static bool forwardCompareCopies(MachineBasicBlock &MBB,
   return Changed;
 }
 
+static bool isWordUse(const MachineOperand &MO) {
+  return MO.isReg() && !MO.isUndef() && !MO.getSubReg() &&
+         AVM::GPR16RegClass.contains(MO.getReg());
+}
+
+static bool canReplaceLateInstruction(const MachineInstr &MI) {
+  return !MI.isBundled() && !MI.isNotDuplicable() && !MI.peekDebugInstrNum() &&
+         !MI.getFlag(MachineInstr::NoMerge) &&
+         !MI.getFlag(MachineInstr::FrameSetup) &&
+         !MI.getFlag(MachineInstr::FrameDestroy);
+}
+
+// Match the flag-only use after allocation. The compact upper byte sequence
+// can be faster than TESTAND8, while the full-register AND generally loses.
+static bool foldMaskTest(MachineBasicBlock &MBB,
+                         MachineBasicBlock::iterator Test,
+                         const AVMInstrInfo &TII, const LiveRegUnits &Live) {
+  const auto &TRI = TII.getRegisterInfo();
+  bool Byte =
+      Test->getOpcode() == AVM::TST8 || Test->getOpcode() == AVM::TST8_SHORT;
+  if ((!Byte && Test->getOpcode() != AVM::TST16) ||
+      !canReplaceLateInstruction(*Test) || Test->getNumOperands() != 2 ||
+      !isWordUse(Test->getOperand(0)))
+    return false;
+
+  Register Dest = Test->getOperand(0).getReg();
+  if (!Live.available(Dest))
+    return false;
+
+  bool CanSetFlagsEarly = true;
+  auto And = Test;
+  while (And != MBB.begin()) {
+    --And;
+    if (And->isBundled() || And->isPosition() || And->isTerminator() ||
+        And->isCall() || And->isInlineAsm() || And->hasUnmodeledSideEffects())
+      return false;
+    if (And->modifiesRegister(Dest, &TRI))
+      break;
+    if (And->readsRegister(Dest, &TRI))
+      return false;
+    CanSetFlagsEarly &= !And->readsRegister(AVM::CC, &TRI) &&
+                        !And->modifiesRegister(AVM::CC, &TRI) &&
+                        !And->modifiesRegister(AVM::SP, &TRI);
+  }
+
+  if ((And->getOpcode() != AVM::AND && And->getOpcode() != AVM::AND_RR) ||
+      !canReplaceLateInstruction(*And) || And->getNumOperands() != 3 ||
+      And->getOperand(0).getReg() != Dest || !isWordUse(And->getOperand(1)) ||
+      And->getOperand(1).getReg() != Dest || !isWordUse(And->getOperand(2)))
+    return false;
+
+  auto ClobberedBeforeTest = [&](Register Reg) {
+    return llvm::any_of(
+        make_range(std::next(And), Test),
+        [&](const MachineInstr &MI) { return MI.modifiesRegister(Reg, &TRI); });
+  };
+  Register Left = Dest;
+  Register Right = And->getOperand(2).getReg();
+  bool SetFlagsEarly = ClobberedBeforeTest(Right);
+  if (SetFlagsEarly && !CanSetFlagsEarly)
+    return false;
+
+  // Allocation may first copy one operand into the destructive AND's
+  // destination. Forward that operand if we can remove the copy as well.
+  auto Copy = And;
+  while (Copy != MBB.begin()) {
+    --Copy;
+    if (!Copy->isDebugInstr() || Copy->readsRegister(Dest, &TRI))
+      break;
+  }
+  bool DropCopy =
+      (Copy->getOpcode() == AVM::MOV || Copy->getOpcode() == AVM::MOV_RR) &&
+      canReplaceLateInstruction(*Copy) && Copy->getNumOperands() == 2 &&
+      Copy->getOperand(0).getReg() == Dest && isWordUse(Copy->getOperand(1));
+  if (DropCopy) {
+    Register Donor = Copy->getOperand(1).getReg();
+    bool DonorClobbered = ClobberedBeforeTest(Donor);
+    DropCopy = !DonorClobbered || CanSetFlagsEarly;
+    if (DropCopy) {
+      Left = Donor;
+      if (Right == Dest)
+        Right = Donor;
+      SetFlagsEarly |= DonorClobbered;
+    }
+  }
+
+  unsigned Opcode = Byte ? AVM::TESTAND8 : AVM::TESTAND16;
+  AVM::AVMCostKind Cost = AVM::AVMCostKind::TestAnd;
+  if (Left == Right) {
+    if (Byte && AVM::UpperGPR16RegClass.contains(Left)) {
+      Opcode = AVM::TST8_SHORT;
+      Cost = AVM::AVMCostKind::Tst8Upper;
+    } else {
+      Opcode = Byte ? AVM::TST8 : AVM::TST16;
+      Cost = Byte ? AVM::AVMCostKind::Tst8 : AVM::AVMCostKind::Tst16;
+    }
+  }
+  unsigned OldCycles =
+      TII.getInstrLatency(nullptr, *And) + TII.getInstrLatency(nullptr, *Test);
+  if (DropCopy)
+    OldCycles += TII.getInstrLatency(nullptr, *Copy);
+  // Each replacement is at most two bytes, and removes at least two
+  // instructions. Keep the original whenever it executes faster.
+  if (AVM::getFixedCycles(Cost) > OldCycles)
+    return false;
+
+  auto NewTest = BuildMI(MBB, SetFlagsEarly ? And : Test, Test->getDebugLoc(),
+                         TII.get(Opcode))
+                     .addReg(Left)
+                     .setMIFlags(Test->getFlags());
+  if (Left != Right)
+    NewTest.addReg(Right);
+  if (DropCopy)
+    MBB.erase(Copy);
+  MBB.erase(And);
+  MBB.erase(Test);
+  return true;
+}
+
+static bool foldMaskTests(MachineBasicBlock &MBB, const AVMInstrInfo &TII) {
+  if (!MBB.getParent()->getRegInfo().tracksLiveness())
+    return false;
+  LiveRegUnits Live(TII.getRegisterInfo());
+  Live.addLiveOuts(MBB);
+  bool Changed = false;
+  for (auto End = MBB.end(); End != MBB.begin();) {
+    auto It = std::prev(End);
+    if (foldMaskTest(MBB, It, TII, Live)) {
+      Changed = true;
+      continue; // Walk the rewritten range with the same live-out set.
+    }
+    if (It->isDebugInstr()) {
+      for (const MachineOperand &MO : It->operands())
+        if (MO.isReg() && MO.getReg().isPhysical())
+          Live.addReg(MO.getReg());
+    } else {
+      Live.stepBackward(*It);
+    }
+    End = It;
+  }
+  if (Changed)
+    recomputeLivenessFlags(MBB);
+  return Changed;
+}
+
 static unsigned booleanFlagsConsumer(unsigned Opcode,
                                      AVMCC::CondCode Condition) {
   for (auto Field :
@@ -931,6 +1077,11 @@ public:
     }
     // The range analysis is valid only for the original CFG.
     Changed |= optimizeReturnSelect(MF, TII);
+
+    // Give expensive selects the chance to move their test ahead of the
+    // operation before folding it into an AND that might sit across it.
+    for (MachineBasicBlock &MBB : MF)
+      Changed |= foldMaskTests(MBB, TII);
 
     // No later peephole may change a live range or split a control-flow edge
     // after comparison flags have been shared across blocks.

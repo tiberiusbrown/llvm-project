@@ -14,6 +14,7 @@
 #include "llvm/Support/Casting.h"
 #include "llvm/Support/MathExtras.h"
 #include <optional>
+#include <utility>
 
 using namespace llvm;
 
@@ -315,12 +316,17 @@ class AVMMCCodeEmitter final : public MCCodeEmitter {
       error(MI, "expected two full register operands");
       return;
     }
-    const auto D = stackRegIndex(MI.getOperand(0).getReg());
-    const auto S = stackRegIndex(MI.getOperand(1).getReg());
+    auto D = stackRegIndex(MI.getOperand(0).getReg());
+    auto S = stackRegIndex(MI.getOperand(1).getReg());
     if (!D || !S) {
       error(MI, "expected full registers r0-r7");
       return;
     }
+    // F9 test-and uses increasing register order for bytes and decreasing
+    // order for words. Equal registers encode a word test.
+    if ((MI.getOpcode() == AVM::TESTAND8 && *D > *S) ||
+        (MI.getOpcode() == AVM::TESTAND16 && *D < *S))
+      std::swap(*D, *S);
     emit8(Out, 0xf9);
     emit8(Out, (*D << 5) | (*S << 2) | Operation);
   }
@@ -1176,6 +1182,17 @@ public:
       return;
     case AVM::XOR_RR:
       emitFullBitwise(MI, Out, 2);
+      return;
+    case AVM::TESTAND8: {
+      MCInst Canonical = MI;
+      AVM_MC::canonicalizeInstruction(Canonical);
+      if (Canonical.getOpcode() != AVM::TESTAND8)
+        return encodeInstruction(Canonical, Out, Fixups, STI);
+      emitFullBitwise(MI, Out, 3);
+      return;
+    }
+    case AVM::TESTAND16:
+      emitFullBitwise(MI, Out, 3);
       return;
     case AVM::MUL16:
       emitFullMultiply16(MI, Out);

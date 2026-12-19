@@ -775,22 +775,8 @@ class AVMAsmParser final : public MCTargetAsmParser {
                              Operands, Name, NameLoc);
   }
 
-  bool parseFullMultiply16(StringRef Name, SMLoc NameLoc,
-                           OperandVector &Operands) {
-    MCRegister Destination, Source;
-    if (parseFullReg(Destination) || Parser.parseComma() ||
-        parseFullReg(Source))
-      return true;
-    MCInst Inst;
-    Inst.setOpcode(AVM::MUL16);
-    Inst.addOperand(MCOperand::createReg(Destination));
-    Inst.addOperand(MCOperand::createReg(Source));
-    return finishInstruction(std::move(Inst), Parser.getTok().getLoc(),
-                             Operands, Name, NameLoc);
-  }
-
-  bool parseFullDivide16(unsigned Opcode, StringRef Name, SMLoc NameLoc,
-                         OperandVector &Operands) {
+  bool parseFullRegPair(unsigned Opcode, StringRef Name, SMLoc NameLoc,
+                        OperandVector &Operands) {
     MCRegister Destination, Source;
     if (parseFullReg(Destination) || Parser.parseComma() ||
         parseFullReg(Source))
@@ -1416,18 +1402,22 @@ public:
       return parseF4FullReg(AVM::BSWAP16, Name, NameLoc, Operands);
     if (Lower == "tst16")
       return parseF4FullReg(AVM::TST16, Name, NameLoc, Operands);
+    if (Lower == "testand8")
+      return parseFullRegPair(AVM::TESTAND8, Name, NameLoc, Operands);
+    if (Lower == "testand16")
+      return parseFullRegPair(AVM::TESTAND16, Name, NameLoc, Operands);
     if (Lower == "mul8")
       return parseCompactPair(AVM::MUL8, Name, NameLoc, Operands);
     if (Lower == "mul16")
-      return parseFullMultiply16(Name, NameLoc, Operands);
+      return parseFullRegPair(AVM::MUL16, Name, NameLoc, Operands);
     if (Lower == "udiv16")
-      return parseFullDivide16(AVM::UDIV16, Name, NameLoc, Operands);
+      return parseFullRegPair(AVM::UDIV16, Name, NameLoc, Operands);
     if (Lower == "urem16")
-      return parseFullDivide16(AVM::UREM16, Name, NameLoc, Operands);
+      return parseFullRegPair(AVM::UREM16, Name, NameLoc, Operands);
     if (Lower == "sdiv16")
-      return parseFullDivide16(AVM::SDIV16, Name, NameLoc, Operands);
+      return parseFullRegPair(AVM::SDIV16, Name, NameLoc, Operands);
     if (Lower == "srem16")
-      return parseFullDivide16(AVM::SREM16, Name, NameLoc, Operands);
+      return parseFullRegPair(AVM::SREM16, Name, NameLoc, Operands);
     if (Lower == "sext8")
       return parseF4FullReg(AVM::SEXT8, Name, NameLoc, Operands);
     if (Lower == "neg16")

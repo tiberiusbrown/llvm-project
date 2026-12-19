@@ -571,6 +571,8 @@ public:
         return Fail;
       }
       const uint8_t Secondary = Bytes[1];
+      const unsigned First = Secondary >> 5;
+      const unsigned Second = (Secondary >> 2) & 7;
       switch (Secondary & 3) {
       case 0:
         MI.setOpcode(AVM::AND_RR);
@@ -581,14 +583,12 @@ public:
       case 2:
         MI.setOpcode(AVM::XOR_RR);
         break;
-      default:
-        Size = 1;
-        return Fail;
+      case 3:
+        MI.setOpcode(First < Second ? AVM::TESTAND8 : AVM::TESTAND16);
+        break;
       }
-      MI.addOperand(
-          MCOperand::createReg(generalPointerRegister(Secondary >> 5)));
-      MI.addOperand(
-          MCOperand::createReg(generalPointerRegister((Secondary >> 2) & 7)));
+      MI.addOperand(MCOperand::createReg(generalPointerRegister(First)));
+      MI.addOperand(MCOperand::createReg(generalPointerRegister(Second)));
       Size = 2;
       return Success;
     }

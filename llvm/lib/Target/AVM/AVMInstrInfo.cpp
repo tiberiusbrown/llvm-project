@@ -1062,6 +1062,9 @@ unsigned AVMInstrInfo::getInstrLatency(const InstrItineraryData *ItinData,
     return Fixed(AVMCostKind::BSwap16);
   case AVM::BOOL:
     return Fixed(AVMCostKind::Bool);
+  case AVM::TESTAND8:
+  case AVM::TESTAND16:
+    return Fixed(AVMCostKind::TestAnd);
   case AVM::ENTER:
     return Fixed(AVMCostKind::Enter);
   case AVM::LEAVE:

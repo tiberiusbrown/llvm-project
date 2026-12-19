@@ -133,6 +133,16 @@ void llvm::AVM_MC::canonicalizeInstruction(MCInst &Inst) {
 
   const unsigned Opcode = Inst.getOpcode();
   switch (Opcode) {
+  case AVM::TESTAND8:
+    if (Inst.getNumOperands() == 2 && Inst.getOperand(0).isReg() &&
+        Inst.getOperand(1).isReg() &&
+        Inst.getOperand(0).getReg() == Inst.getOperand(1).getReg()) {
+      Inst.setOpcode(isUpperRegister(Inst.getOperand(0).getReg())
+                         ? AVM::TST8_SHORT
+                         : AVM::TST8);
+      Inst.erase(Inst.begin() + 1);
+    }
+    return;
   case AVM::TST8:
   case AVM::ZEXT8:
     if (Inst.getNumOperands() == 1 && Inst.getOperand(0).isReg() &&

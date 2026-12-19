@@ -1,0 +1,124 @@
+# RUN: llc -mtriple=avm -O2 -run-pass=avm-late-peephole -verify-machineinstrs %s -o - | FileCheck %s
+
+---
+name: fold_copy_and_byte_test
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r0, $r2
+    ; CHECK-LABEL: name: fold_copy_and_byte_test
+    ; CHECK-NOT: MOV_RR
+    ; CHECK-NOT: AND_RR
+    ; CHECK: TESTAND8 $r0, $r2, implicit-def $cc
+    ; CHECK-NEXT: $r5 = CSET_SLT {{.*}}$cc
+    $r6 = MOV_RR $r0
+    $r6 = AND_RR $r6, $r2
+    TST8 $r6, implicit-def $cc
+    $r5 = CSET_SLT implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r0, implicit $r2, implicit $r5
+...
+---
+name: fold_compact_word_test
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r4, $r5
+    ; CHECK-LABEL: name: fold_compact_word_test
+    ; CHECK-NOT: AND
+    ; CHECK: TESTAND16 {{(killed )?}}$r4, {{(killed )?}}$r5, implicit-def $cc
+    ; CHECK-NEXT: $r6 = CSET_NE {{.*}}$cc
+    $r4 = AND $r4, $r5
+    TST16 $r4, implicit-def $cc
+    $r6 = CSET_NE implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r6
+...
+---
+name: test_before_input_overwrite
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r0, $r4
+    ; CHECK-LABEL: name: test_before_input_overwrite
+    ; CHECK: TESTAND8 {{(killed )?}}$r4, {{(killed )?}}$r0, implicit-def $cc
+    ; CHECK-NEXT: $r0 = COLDLDI8 6
+    ; CHECK-NEXT: $r6 = CSET_EQ {{.*}}$cc
+    $r4 = AND_RR $r4, $r0
+    $r0 = COLDLDI8 6
+    TST8 $r4, implicit-def $cc
+    $r6 = CSET_EQ implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r0, implicit $r6
+...
+---
+name: test_after_other_flags
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r0, $r4, $r5, $r7
+    ; CHECK-LABEL: name: test_after_other_flags
+    ; CHECK-NOT: AND_RR
+    ; CHECK: CMP {{.*}}$r5, {{.*}}$r7, implicit-def $cc
+    ; CHECK-NEXT: $r6 = CSET_EQ {{.*}}$cc
+    ; CHECK-NEXT: TESTAND8 {{(killed )?}}$r4, {{(killed )?}}$r0, implicit-def $cc
+    ; CHECK-NEXT: $r7 = CSET_NE {{.*}}$cc
+    $r4 = AND_RR $r4, $r0
+    CMP $r5, $r7, implicit-def $cc
+    $r6 = CSET_EQ implicit $cc
+    TST8 $r4, implicit-def $cc
+    $r7 = CSET_NE implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r6, implicit $r7
+...
+---
+name: keep_when_input_and_flags_unavailable
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r0, $r4, $r5, $r7
+    ; CHECK-LABEL: name: keep_when_input_and_flags_unavailable
+    ; CHECK: CMP $r5, $r7, implicit-def $cc
+    ; CHECK-NEXT: $r4 = AND_RR $r4, $r0
+    ; CHECK-NEXT: $r0 = COLDLDI8 6
+    ; CHECK-NEXT: $r6 = CSET_EQ implicit $cc
+    ; CHECK-NEXT: TST8 $r4, implicit-def $cc
+    CMP $r5, $r7, implicit-def $cc
+    $r4 = AND_RR $r4, $r0
+    $r0 = COLDLDI8 6
+    $r6 = CSET_EQ implicit $cc
+    TST8 $r4, implicit-def $cc
+    $r7 = CSET_NE implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r0, implicit $r6, implicit $r7
+...
+---
+name: keep_mask_live_through_pair_on_successor
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1
+    liveins: $r0, $r4r5
+    ; CHECK-LABEL: name: keep_mask_live_through_pair_on_successor
+    ; CHECK: $r4 = AND_RR $r4, $r0
+    ; CHECK-NEXT: TST8 $r4, implicit-def $cc
+    $r4 = AND_RR $r4, $r0
+    TST8 $r4, implicit-def $cc
+    $r6 = CSET_EQ implicit $cc
+    RELAX_JMP %bb.1
+
+  bb.1:
+    liveins: $r4r5, $r6
+    RET implicit-def dead $sp, implicit $sp, implicit $r4r5, implicit $r6
+...
+---
+name: keep_faster_upper_byte_test
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $r4, $r5
+    ; CHECK-LABEL: name: keep_faster_upper_byte_test
+    ; CHECK: $r6 = MOV $r4
+    ; CHECK-NEXT: $r6 = AND $r6, $r5
+    ; CHECK-NEXT: TST8 $r6, implicit-def $cc
+    $r6 = MOV $r4
+    $r6 = AND $r6, $r5
+    TST8 $r6, implicit-def $cc
+    $r7 = CSET_EQ implicit $cc
+    RET implicit-def dead $sp, implicit $sp, implicit $r7
+...

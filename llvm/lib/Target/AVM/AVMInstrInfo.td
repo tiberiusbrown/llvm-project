@@ -1518,6 +1518,8 @@ def INC16 : AVMF4UnaryFullRegInst<"inc16 $dst">;
 def DEC16 : AVMF4UnaryFullRegInst<"dec16 $dst">;
 def BSWAP16 : AVMF6UnaryFullRegInst<"bswap16 $dst">;
 def TST16 : AVMF6TestFullRegInst<"tst16 $reg">;
+def TESTAND8 : AVMFullCompareInst<"testand8 $left, $right">;
+def TESTAND16 : AVMFullCompareInst<"testand16 $left, $right">;
 def MUL8 : AVMF6MultiplyInst<"mul8 $dst, $src2">;
 def SEXT8 : AVMF6UnaryFullRegInst<"sext8 $dst">;
 def NEG16 : AVMF6UnaryFullRegInst<"neg16 $dst">;

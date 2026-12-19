@@ -135,7 +135,7 @@ let SchedModel = AVMInterpreterModel in {
                                  BRSGE16, LDI16, XOR_RR)>;
   def : InstRW<[AVMW53], (instrs COLDLDI8)>;
   def : InstRW<[AVMW54], (instrs DPST8, COLDADDIS8, LDM8U_PAGED, LDSP16,
-                                 STSP16)>;
+                                 STSP16, TESTAND8, TESTAND16)>;
   def : InstRW<[AVMW55], (instrs SETSP, DPST16, COLDCMPIS8, STM8_PAGED,
                                  LDM16_PAGED)>;
   def : InstRW<[AVMW56], (instrs DPLD8U)>;

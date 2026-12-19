@@ -152,6 +152,10 @@ AVMInstPrinter::getMnemonic(const MCInst &MI) const {
     return {"bswap16", 0};
   case AVM::TST16:
     return {"tst16", 0};
+  case AVM::TESTAND8:
+    return {"testand8", 0};
+  case AVM::TESTAND16:
+    return {"testand16", 0};
   case AVM::MUL8:
     return {"mul8", 0};
   case AVM::SEXT8:
@@ -681,6 +685,8 @@ void AVMInstPrinter::printInst(const MCInst *MI, uint64_t, StringRef Annot,
   case AVM::AND_RR:
   case AVM::OR_RR:
   case AVM::XOR_RR:
+  case AVM::TESTAND8:
+  case AVM::TESTAND16:
   case AVM::MUL16:
   case AVM::UDIV16:
   case AVM::UREM16:
