@@ -179,11 +179,11 @@ stack:
 body: |
   bb.0:
     liveins: $r4
-    ; All accesses already fit in the compact range; retain this layout.
+    ; The word spill can use a one-byte access inside this small frame.
     ; CHECK-LABEL: name: small_frame
-    ; CHECK: STSP16_COMPACT 14, $r4
-    ; CHECK-NEXT: $r4 = LDSP16_COMPACT 14
-    ; CHECK-NEXT: $r5 = LEASP 0
+    ; CHECK: STSP16_COMPACT 0, $r4
+    ; CHECK-NEXT: $r4 = LDSP16_COMPACT 0
+    ; CHECK-NEXT: $r5 = LEASP 2
     ; O0-LABEL: name: small_frame
     ; O0: STSP16_COMPACT 14, $r4
     STACK_STORE16_PSEUDO %stack.0, 0, $r4, implicit $sp

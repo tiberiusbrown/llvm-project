@@ -2,9 +2,11 @@
 
 #include "AVMFrameLowering.h"
 #include "AVM.h"
+#include "AVMCostModel.h"
 #include "AVMInstrInfo.h"
 #include "AVMSubtarget.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallBitVector.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/BinaryFormat/AVM.h"
 #include "llvm/CodeGen/MachineBlockFrequencyInfo.h"
@@ -19,9 +21,11 @@
 #include "llvm/IR/Function.h"
 #include "llvm/MC/MCDwarf.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Target/TargetMachine.h"
 
 #include <algorithm>
+#include <array>
 
 using namespace llvm;
 
@@ -62,6 +66,74 @@ void emitSPAdjustment(MachineBasicBlock &MBB, MachineBasicBlock::iterator MI,
 
 uint64_t getCalleeSavedSize(const MachineFrameInfo &MFI) {
   return MFI.getCalleeSavedInfo().size() * 2;
+}
+
+struct StackSlotSavings {
+  std::array<double, 16> Compact{};
+  std::array<double, 3> Short{};
+};
+
+struct StackLayoutSavings {
+  double Total = 0;
+  double Short = 0;
+};
+
+void promoteShortStackSlots(const MachineFrameInfo &MFI,
+                            ArrayRef<StackSlotSavings> Savings,
+                            SmallVectorImpl<int> &Objects) {
+  auto Score = [&](ArrayRef<int> Order) {
+    StackLayoutSavings Result;
+    unsigned Offset = 0;
+    for (int FI : llvm::reverse(Order)) {
+      const auto &Slot = Savings[FI];
+      if (Offset >= Slot.Compact.size())
+        break;
+      Result.Total += Slot.Compact[Offset];
+      if (Offset < Slot.Short.size())
+        Result.Short += Slot.Short[Offset];
+      Offset += MFI.getObjectSize(FI);
+    }
+    Result.Total += Result.Short;
+    return Result;
+  };
+
+  // Try at most two promotions for the two short word offsets. A promotion
+  // leaves the intervening objects in order and must pay for any displacement
+  // of their compact accesses. Keep the original layout on ties.
+  StackLayoutSavings Current = Score(Objects);
+  for (unsigned Attempt = 0; Attempt < 2; ++Attempt) {
+    SmallVector<int, 8> Trial(Objects.begin(), Objects.end());
+    StackLayoutSavings Best = Current;
+    unsigned From = 0;
+    unsigned To = 0;
+    for (const auto &[I, FI] : enumerate(Objects)) {
+      const auto &Short = Savings[FI].Short;
+      if (llvm::none_of(Short, [](double Saving) { return Saving > 0; }))
+        continue;
+      unsigned Offset = 0;
+      for (unsigned J = Objects.size() - 1; J > I && Offset < Short.size();
+           --J) {
+        if (Short[Offset] > 0) {
+          auto First = Trial.begin() + I;
+          auto End = Trial.begin() + J + 1;
+          std::rotate(First, First + 1, End);
+          StackLayoutSavings Candidate = Score(Trial);
+          std::rotate(First, End - 1, End);
+          if (Candidate.Short > Current.Short && Candidate.Total > Best.Total) {
+            Best = Candidate;
+            From = I;
+            To = J;
+          }
+        }
+        Offset += MFI.getObjectSize(Objects[J]);
+      }
+    }
+    if (From == To)
+      break;
+    std::rotate(Objects.begin() + From, Objects.begin() + From + 1,
+                Objects.begin() + To + 1);
+    Current = Best;
+  }
 }
 } // namespace
 
@@ -308,77 +380,160 @@ void AVMFrameLowering::orderFrameObjects(
   uint64_t LocalSize = 0;
   for (int FI : ObjectsToAllocate)
     LocalSize += MFI.getObjectSize(FI);
-  if (LocalSize <= 16)
+  // Byte-aligned AVM frames have no padding or reserved call area below
+  // these objects. The emergency scavenging slot is only needed for a
+  // frame that requires a frame pointer or exceeds 255 bytes.
+  bool CanPromote = MFI.getMaxAlign() == Align(1) &&
+                    MFI.estimateStackSize(MF) < AVM::StackLimit;
+  if (LocalSize <= 16 && !CanPromote)
     return;
 
-  const auto &TRI = *MF.getSubtarget<AVMSubtarget>().getRegisterInfo();
+  const auto &TII = *MF.getSubtarget<AVMSubtarget>().getInstrInfo();
+  const auto &TRI = TII.getRegisterInfo();
+  const bool ForSize = MF.getFunction().hasOptSize();
+  using Cost = AVM::AVMCostKind;
+  auto CompactSaving = [&](Cost Before, Cost After) -> int {
+    return ForSize ? 1
+                   : int(AVM::getFixedCycles(Before)) -
+                         int(AVM::getFixedCycles(After));
+  };
+  const int LoadByte = CompactSaving(Cost::LdSp8UCold, Cost::LdSp8UShort);
+  const int StoreByte = CompactSaving(Cost::StSp8Cold, Cost::StSp8Short);
+  const int LoadWord = CompactSaving(Cost::LdSp16Cold, Cost::LdSp16Short);
+  const int StoreWord = CompactSaving(Cost::StSp16Cold, Cost::StSp16Short);
+  const int ShortLoad = CompactSaving(Cost::LdSp16Short, Cost::LdSp16Tiny);
+  const int ShortStore = CompactSaving(Cost::StSp16Short, Cost::StSp16Tiny);
+  const int SignedLoad = ForSize
+                             ? -1
+                             : int(AVM::getFixedCycles(Cost::LdSp8SCold)) -
+                                   int(AVM::getFixedCycles(Cost::LdSp8UShort)) -
+                                   int(AVM::getFixedCycles(Cost::SExt8));
   MachineBranchProbabilityInfo MBPI;
   MachineCycleInfo MCI;
   MCI.compute(const_cast<MachineFunction &>(MF));
   MachineBlockFrequencyInfo MBFI(MF, MBPI, MCI);
   SmallVector<double, 16> Uses(MFI.getObjectIndexEnd(), 0);
+  SmallBitVector Ordered(MFI.getObjectIndexEnd());
+  for (int FI : ObjectsToAllocate)
+    Ordered.set(FI);
+  SmallVector<StackSlotSavings, 8> Savings(CanPromote ? Ordered.size() : 0);
+  auto CanOrder = [&](int FI) { return FI >= 0 && Ordered.test(FI); };
+
+  enum class Access { Byte, SignedByte, Word, Pointer, Pair };
   for (const MachineBasicBlock &MBB : MF) {
     // For size, each static access contributes once. For speed, compact stack
     // encodings are most valuable on the frequently executed paths.
-    double Frequency = MF.getFunction().hasOptSize()
-                           ? 1.0
-                           : MBFI.getBlockFreqRelativeToEntryBlock(&MBB);
-    for (const MachineInstr &MI : MBB) {
-      bool IsLoad;
-      bool IsPair = false;
-      switch (MI.getOpcode()) {
-      case AVM::STACK_LOAD8U_PSEUDO:
-      case AVM::STACK_LOAD16_PSEUDO:
-        IsLoad = true;
-        break;
-      case AVM::STACK_STORE8_PSEUDO:
-      case AVM::STACK_STORE16_PSEUDO:
-        IsLoad = false;
-        break;
-      case AVM::STACK_LOAD24_PSEUDO:
-      case AVM::STACK_LOAD32_PSEUDO:
-        IsLoad = true;
-        IsPair = true;
-        break;
-      case AVM::STACK_STORE24_PSEUDO:
-      case AVM::STACK_STORE32_PSEUDO:
-        IsLoad = false;
-        IsPair = true;
-        break;
-      case AVM::STACK_LOAD8S_PSEUDO:
-        // The short byte load needs an extra SEXT8, so moving it into the
-        // compact range would not save either bytes or interpreter cycles.
-        continue;
-      default:
+    double Frequency =
+        ForSize ? 1.0 : MBFI.getBlockFreqRelativeToEntryBlock(&MBB);
+    // Match PEI's backward scan when an access is inside an outgoing call
+    // frame. The SP adjustment can move an access out of the short range.
+    int64_t SPAdjust =
+        MBB.succ_empty()
+            ? 0
+            : alignSPAdjust((*MBB.succ_begin())->getCallFrameSize());
+    for (const MachineInstr &MI : llvm::reverse(MBB)) {
+      if (TII.isFrameInstr(MI)) {
+        SPAdjust -= TII.getSPAdjust(MI);
         continue;
       }
-      int FI = MI.getOperand(IsLoad ? 1 : 0).getIndex();
-      int64_t Displacement = MI.getOperand(IsLoad ? 2 : 1).getImm();
-      if (FI < 0 || Displacement < 0 || Displacement > 15)
+      auto CheckReach = [&](int FI, int64_t Displacement, unsigned Extra) {
+        // Every reordered reference must still fit its unsigned displacement.
+        // The farthest the object's base can move is behind all other objects.
+        int64_t Offset = Displacement + SPAdjust;
+        CanPromote &=
+            isUInt<8>(Offset) &&
+            isUInt<8>(Offset + Extra + LocalSize - MFI.getObjectSize(FI));
+      };
+      Access Kind;
+      switch (MI.getOpcode()) {
+      case AVM::STACK_LOAD8U_PSEUDO:
+      case AVM::STACK_STORE8_PSEUDO:
+        Kind = Access::Byte;
+        break;
+      case AVM::STACK_LOAD8S_PSEUDO:
+        Kind = Access::SignedByte;
+        break;
+      case AVM::STACK_LOAD16_PSEUDO:
+      case AVM::STACK_STORE16_PSEUDO:
+        Kind = Access::Word;
+        break;
+      case AVM::STACK_LOAD24_PSEUDO:
+      case AVM::STACK_STORE24_PSEUDO:
+        Kind = Access::Pointer;
+        break;
+      case AVM::STACK_LOAD32_PSEUDO:
+      case AVM::STACK_STORE32_PSEUDO:
+        Kind = Access::Pair;
+        break;
+      case AVM::FRAMEADDR_PSEUDO:
+        if (CanPromote && CanOrder(MI.getOperand(1).getIndex()))
+          CheckReach(MI.getOperand(1).getIndex(), MI.getOperand(2).getImm(), 0);
         continue;
+      default:
+        if (CanPromote && !MI.isDebugInstr() &&
+            any_of(MI.operands(), [&](const MachineOperand &MO) {
+              return MO.isFI() && CanOrder(MO.getIndex());
+            }))
+          CanPromote = false;
+        continue;
+      }
+      bool IsLoad = MI.mayLoad();
+      int FI = MI.getOperand(IsLoad ? 1 : 0).getIndex();
+      if (!CanOrder(FI))
+        continue;
+      int64_t Displacement = MI.getOperand(IsLoad ? 2 : 1).getImm();
       Register Reg = MI.getOperand(IsLoad ? 0 : 2).getReg();
+      bool IsPair = Kind == Access::Pointer || Kind == Access::Pair;
+      if (CanPromote)
+        CheckReach(FI, Displacement, IsPair ? 2 : 0);
+
+      auto Record = [&](Register WordReg, int64_t Disp, Access Lane) {
+        if (!AVM::UpperGPR16RegClass.contains(WordReg))
+          return;
+        if (Lane != Access::SignedByte && isUInt<4>(Displacement) &&
+            isUInt<4>(Disp))
+          Uses[FI] += Frequency;
+        if (!CanPromote)
+          return;
+        unsigned Offset = static_cast<unsigned>(Disp + SPAdjust);
+        const bool Word = Lane == Access::Word;
+        int Compact = IsLoad ? LoadByte : StoreByte;
+        if (Word)
+          Compact = IsLoad ? LoadWord : StoreWord;
+        else if (Lane == Access::SignedByte)
+          Compact = SignedLoad;
+        auto &Slot = Savings[FI];
+        for (unsigned Base = 0; Base + Offset < Slot.Compact.size(); ++Base)
+          Slot.Compact[Base] += Frequency * Compact;
+        if (Word)
+          for (unsigned Short : {0u, 2u})
+            if (Offset <= Short)
+              Slot.Short[Short - Offset] +=
+                  Frequency * (IsLoad ? ShortLoad : ShortStore);
+      };
       if (IsPair) {
-        Uses[FI] += Frequency * (AVM::UpperGPR16RegClass.contains(
-                                     TRI.getSubReg(Reg, AVM::sub_lo16)) +
-                                 (Displacement <= 13 &&
-                                  AVM::UpperGPR16RegClass.contains(
-                                      TRI.getSubReg(Reg, AVM::sub_hi16))));
-      } else if (AVM::UpperGPR16RegClass.contains(Reg)) {
-        Uses[FI] += Frequency;
+        Record(TRI.getSubReg(Reg, AVM::sub_lo16), Displacement, Access::Word);
+        Record(TRI.getSubReg(Reg, AVM::sub_hi16), Displacement + 2,
+               Kind == Access::Pointer ? Access::Byte : Access::Word);
+      } else {
+        Record(Reg, Displacement, Kind);
       }
     }
   }
 
   // PEI allocates downward from the incoming SP, so the last objects end up
   // closest to the final SP. Favor accesses that can use the two-byte r4-r7
-  // encodings, rather than cold-register accesses or address materialization.
+  // encodings when some objects extend past that range.
   // Fixed objects, callee saves, protected objects and scavenging slots are
   // excluded from this list by PEI; it also handles alignment and overlap.
-  llvm::stable_sort(ObjectsToAllocate, [&](int A, int B) {
-    uint64_t SizeA = std::max<int64_t>(MFI.getObjectSize(A), 1);
-    uint64_t SizeB = std::max<int64_t>(MFI.getObjectSize(B), 1);
-    return Uses[A] * SizeB < Uses[B] * SizeA;
-  });
+  if (LocalSize > 16)
+    llvm::stable_sort(ObjectsToAllocate, [&](int A, int B) {
+      uint64_t SizeA = std::max<int64_t>(MFI.getObjectSize(A), 1);
+      uint64_t SizeB = std::max<int64_t>(MFI.getObjectSize(B), 1);
+      return Uses[A] * SizeB < Uses[B] * SizeA;
+    });
+  if (CanPromote)
+    promoteShortStackSlots(MFI, Savings, ObjectsToAllocate);
 }
 
 bool AVMFrameLowering::needsFrameIndexResolution(

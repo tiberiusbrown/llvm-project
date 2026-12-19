@@ -1,0 +1,55 @@
+# RUN: llc -mtriple=avm -O2 -run-pass=prolog-epilog -verify-machineinstrs %s -o - | FileCheck %s
+
+--- |
+  target triple = "avm"
+  define void @two_hot_slots() { ret void }
+  define void @protect_compact_store() { ret void }
+...
+---
+name: two_hot_slots
+tracksRegLiveness: true
+stack:
+  - { id: 0, type: spill-slot, size: 2, alignment: 1 }
+  - { id: 1, type: spill-slot, size: 2, alignment: 1 }
+  - { id: 2, type: spill-slot, size: 2, alignment: 1 }
+body: |
+  bb.0:
+    liveins: $r4
+    ; The two frequently accessed words get SP+0 and SP+2.
+    ; CHECK-LABEL: name: two_hot_slots
+    ; CHECK: STSP16_COMPACT 2, $r4
+    ; CHECK-NEXT: STSP16_COMPACT 2, $r4
+    ; CHECK-NEXT: STSP16_COMPACT 2, $r4
+    ; CHECK-NEXT: STSP16_COMPACT 0, $r4
+    ; CHECK-NEXT: STSP16_COMPACT 0, $r4
+    ; CHECK-NEXT: STSP16_COMPACT 4, $r4
+    STACK_STORE16_PSEUDO %stack.0, 0, $r4, implicit $sp
+    STACK_STORE16_PSEUDO %stack.0, 0, $r4, implicit $sp
+    STACK_STORE16_PSEUDO %stack.0, 0, $r4, implicit $sp
+    STACK_STORE16_PSEUDO %stack.1, 0, $r4, implicit $sp
+    STACK_STORE16_PSEUDO %stack.1, 0, $r4, implicit $sp
+    STACK_STORE16_PSEUDO %stack.2, 0, $r4, implicit $sp
+    RET_PSEUDO implicit-def dead $sp, implicit $sp
+...
+---
+name: protect_compact_store
+tracksRegLiveness: true
+frameInfo:
+  adjustsStack: true
+stack:
+  - { id: 0, type: spill-slot, size: 2, alignment: 1 }
+  - { id: 1, type: default, size: 14, alignment: 1 }
+body: |
+  bb.0:
+    liveins: $r4
+    ; The two-byte outgoing frame puts the byte past SP+15 if the word
+    ; moves to SP+0. The byte store's 25-cycle penalty exceeds the gain.
+    ; CHECK-LABEL: name: protect_compact_store
+    ; CHECK: STSP16_COMPACT 14, $r4
+    ; CHECK: STSP8_COMPACT 15, $r4
+    STACK_STORE16_PSEUDO %stack.0, 0, $r4, implicit $sp
+    ADJCALLSTACKDOWN 2, 0, implicit-def $sp, implicit $sp
+    STACK_STORE8_PSEUDO %stack.1, 13, $r4, implicit $sp
+    ADJCALLSTACKUP 2, 0, implicit-def $sp, implicit $sp
+    RET_PSEUDO implicit-def dead $sp, implicit $sp
+...
