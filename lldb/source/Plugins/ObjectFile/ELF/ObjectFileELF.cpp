@@ -3941,7 +3941,8 @@ ArchSpec ObjectFileELF::GetArchitecture() {
   if (m_header.e_machine == llvm::ELF::EM_AVM &&
       (m_header.e_ident[EI_CLASS] != ELFCLASS32 ||
        m_header.e_ident[EI_DATA] != ELFDATA2LSB ||
-       m_header.e_flags != llvm::ELF::EF_AVM_ABI_V2))
+       (m_header.e_flags != llvm::ELF::EF_AVM_ABI_V2 &&
+        m_header.e_flags != llvm::ELF::EF_AVM_ABI_V3)))
     return ArchSpec();
 
   if (m_section_headers.empty()) {

@@ -676,13 +676,20 @@ private:
     return true;
   }
 
-  bool isProgramPointer(SDValue Value) const {
+  static bool isCanonicalProgramPointer(SDValue Value) {
     if (Value.getOpcode() == AVMISD::NORMALIZE_PROGPTR ||
         Value.getOpcode() == AVMISD::PROG_WRAPPER)
       return true;
+    return Value->isMachineOpcode() &&
+           (Value->getMachineOpcode() == AVM::PROG_ADDR_PSEUDO ||
+            Value->getMachineOpcode() == AVM::PROG_CANON_PSEUDO);
+  }
+
+  bool isProgramPointer(SDValue Value) const {
+    if (isCanonicalProgramPointer(Value))
+      return true;
     if (Value->isMachineOpcode())
-      return Value->getMachineOpcode() == AVM::PROG_ADD_PSEUDO ||
-             Value->getMachineOpcode() == AVM::PROG_ADDR_PSEUDO;
+      return Value->getMachineOpcode() == AVM::PROG_ADD_PSEUDO;
     if (Value.getOpcode() == ISD::ADD)
       return isProgramPointer(Value.getOperand(0)) ||
              isProgramPointer(Value.getOperand(1));
@@ -708,17 +715,23 @@ private:
     case ISD::SUB:
       Opcode = AVM::SUB32_PSEUDO;
       break;
-    case ISD::AND:
-      if (isProgramPointer(Node->getOperand(0))) {
-        const auto *Mask = dyn_cast<ConstantSDNode>(Node->getOperand(1));
-        if (Mask && Mask->getZExtValue() == 0xffffff) {
-          ReplaceUses(SDValue(Node, 0), Node->getOperand(0));
+    case ISD::AND: {
+      SDValue Value = Node->getOperand(0);
+      const auto *Mask = dyn_cast<ConstantSDNode>(Node->getOperand(1));
+      if (Mask && Mask->getZExtValue() == 0xffffff && isProgramPointer(Value)) {
+        // Program-address arithmetic uses an ordinary 32-bit addition. A
+        // remaining mask may have a user which observes the high byte.
+        if (isCanonicalProgramPointer(Value)) {
+          ReplaceUses(SDValue(Node, 0), Value);
           CurDAG->RemoveDeadNode(Node);
-          return true;
+        } else {
+          CurDAG->SelectNodeTo(Node, AVM::PROG_CANON_PSEUDO, MVT::i32, Value);
         }
+        return true;
       }
       Opcode = AVM::AND32_PSEUDO;
       break;
+    }
     case ISD::OR:
       Opcode = AVM::OR32_PSEUDO;
       break;
@@ -1780,35 +1793,6 @@ private:
     return true;
   }
 
-  bool selectLoad24(SDNode *Node) {
-    const auto *FI = dyn_cast<FrameIndexSDNode>(Node->getOperand(1));
-    if (!FI)
-      return false;
-    SDValue Ops[] = {CurDAG->getTargetFrameIndex(FI->getIndex(), MVT::i16),
-                     CurDAG->getTargetConstant(0, SDLoc(Node), MVT::i16),
-                     Node->getOperand(0)};
-    SDNode *Result = CurDAG->getMachineNode(
-        AVM::STACK_LOAD24_PSEUDO, SDLoc(Node), MVT::i32, MVT::Other, Ops);
-    ReplaceUses(SDValue(Node, 0), SDValue(Result, 0));
-    ReplaceUses(SDValue(Node, 1), SDValue(Result, 1));
-    CurDAG->RemoveDeadNode(Node);
-    return true;
-  }
-
-  bool selectStore24(SDNode *Node) {
-    SDValue Ops[] = {
-        CurDAG->getTargetConstant(
-            cast<ConstantSDNode>(Node->getOperand(2))->getZExtValue(),
-            SDLoc(Node), MVT::i16),
-        stripProgramPointerNormalization(Node->getOperand(1)),
-        Node->getOperand(0)};
-    SDNode *Result = CurDAG->getMachineNode(AVM::OUT_STORE24_PSEUDO,
-                                            SDLoc(Node), MVT::Other, Ops);
-    ReplaceUses(SDValue(Node, 0), SDValue(Result, 0));
-    CurDAG->RemoveDeadNode(Node);
-    return true;
-  }
-
   bool selectStackLoad(SDNode *Node) {
     const auto *Load = cast<LoadSDNode>(Node);
     int FrameIndex;
@@ -1851,9 +1835,12 @@ private:
     CurDAG->setNodeMemRefs(cast<MachineSDNode>(Result),
                            {Load->getMemOperand()});
     SDValue Value(Result, 0);
+    bool Signed = Load->getExtensionType() == ISD::SEXTLOAD;
     if (NeedsI32Extend)
-      Value = extend16To32(Value, Load->getExtensionType() == ISD::SEXTLOAD,
-                           SDLoc(Node));
+      Value = extend16To32(Value, Signed, SDLoc(Node));
+    else if (Opcode == AVM::STACK_LOAD24_PSEUDO && Signed)
+      Value = SDValue(CurDAG->getMachineNode(AVM::SEXT24_32_PSEUDO, SDLoc(Node),
+                                            MVT::i32, Value), 0);
     ReplaceUses(SDValue(Node, 0), Value);
     ReplaceUses(SDValue(Node, 1), SDValue(Result, 1));
     CurDAG->RemoveDeadNode(Node);
@@ -1881,10 +1868,13 @@ private:
     else
       return false;
 
+    SDValue Value = Store->getValue();
+    if (Opcode == AVM::STACK_STORE24_PSEUDO)
+      Value = stripProgramPointerNormalization(Value);
     SDValue Ops[] = {
         CurDAG->getTargetFrameIndex(FrameIndex, MVT::i16),
         CurDAG->getSignedTargetConstant(Offset, SDLoc(Node), MVT::i16),
-        Store->getValue(), Store->getChain()};
+        Value, Store->getChain()};
     SDNode *Result =
         CurDAG->getMachineNode(Opcode, SDLoc(Node), MVT::Other, Ops);
     CurDAG->setNodeMemRefs(cast<MachineSDNode>(Result),
@@ -1927,8 +1917,11 @@ private:
     else
       return false;
 
+    SDValue Value = Store->getValue();
+    if (Opcode == AVM::OUT_STORE24_PSEUDO)
+      Value = stripProgramPointerNormalization(Value);
     SDValue Ops[] = {CurDAG->getTargetConstant(Offset, SDLoc(Node), MVT::i16),
-                     Store->getValue(), Store->getChain()};
+                     Value, Store->getChain()};
     SDNode *Result =
         CurDAG->getMachineNode(Opcode, SDLoc(Node), MVT::Other, Ops);
     CurDAG->setNodeMemRefs(cast<MachineSDNode>(Result),
@@ -2005,13 +1998,6 @@ private:
       return;
     case AVMISD::PROG_WRAPPER:
       selectProgramAddress(Node);
-      return;
-    case AVMISD::LOAD24:
-      if (selectLoad24(Node))
-        return;
-      break;
-    case AVMISD::STORE24:
-      selectStore24(Node);
       return;
     case ISD::INTRINSIC_VOID:
     case ISD::INTRINSIC_W_CHAIN:

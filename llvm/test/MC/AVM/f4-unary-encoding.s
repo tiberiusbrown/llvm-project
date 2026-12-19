@@ -125,4 +125,7 @@ dec16 r7
 # ROUNDTRIP-COUNT-8: inc16
 # ROUNDTRIP-COUNT-8: dec16
 # NORELOC: Relocations [
+# NORELOC-NEXT: Section {{.*}} .rela.text {
+# NORELOC-NEXT: 0x0 R_AVM_ALIGN - 0x182
+# NORELOC-NEXT: }
 # NORELOC-NEXT: ]

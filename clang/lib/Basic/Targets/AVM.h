@@ -44,7 +44,7 @@ public:
     Char32Type = UnsignedLong;
     Int16Type = SignedInt;
     SigAtomicType = SignedChar;
-    MaxAtomicPromoteWidth = MaxAtomicInlineWidth = 32;
+    MaxAtomicInlineWidth = 32;
     resetDataLayout("e-m:e-p:16:8-p1:24:8-i8:8-i16:8-i32:8-i64:8-f16:8-f32:8-"
                     "n8:16-S8-P1-G0-A0");
   }
@@ -90,6 +90,13 @@ public:
   }
 
   uint64_t getPointerAlignV(LangAS) const override { return 8; }
+
+  bool hasBuiltinAtomic(uint64_t AtomicSizeInBits,
+                        uint64_t AlignmentInBits) const override {
+    // The inline sizes are lock-free even at byte alignment.
+    return AlignmentInBits >= getCharWidth() &&
+           TargetInfo::hasBuiltinAtomic(AtomicSizeInBits, AtomicSizeInBits);
+  }
 
   // C23 requires BITINT_MAXWIDTH to be at least ULLONG_WIDTH. AVM stops at
   // that portable floor: wider scalars would need calling-convention and

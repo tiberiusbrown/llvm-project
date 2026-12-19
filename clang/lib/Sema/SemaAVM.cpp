@@ -10,8 +10,171 @@
 #include "clang/Basic/DiagnosticSema.h"
 #include "clang/Basic/TargetBuiltins.h"
 #include "clang/Sema/Sema.h"
+#include "llvm/ADT/StringExtras.h"
 
 using namespace clang;
+
+// The interpreter reads a byte-packed argument stream. AVM %S and %P read
+// three bytes, so applying the host printf checker could miss a mismatch
+// that also shifts every subsequent argument.
+namespace {
+enum class FormatArg {
+  Integer,
+  Float,
+  String,
+  WideString,
+  ProgramString,
+  DataPointer,
+  ProgramPointer,
+  Count
+};
+
+static bool matchesFormatArg(ASTContext &Ctx, QualType Ty, FormatArg Kind,
+                             unsigned Bits) {
+  if (Kind == FormatArg::Integer)
+    return Ty->isIntegralOrEnumerationType() && !Ty->isIncompleteType() &&
+           Ctx.getTypeSize(Ty) == std::max(Bits, 16u);
+  if (Kind == FormatArg::Float)
+    return Ty->isRealFloatingType();
+  if (Ty->isNullPtrType())
+    return Kind == FormatArg::DataPointer;
+  const auto *Ptr = Ty->getAs<PointerType>();
+  if (!Ptr)
+    return false;
+  QualType Base = Ptr->getPointeeType();
+  bool Program = Base->isFunctionType() || Ctx.getTargetAddressSpace(Base.getAddressSpace()) == 1;
+  if (Program !=
+      (Kind == FormatArg::ProgramString || Kind == FormatArg::ProgramPointer))
+    return false;
+  switch (Kind) {
+  case FormatArg::String:
+  case FormatArg::ProgramString:
+    return Base->isCharType();
+  case FormatArg::WideString:
+    return Base->isWideCharType() ||
+           Base->isSpecificBuiltinType(BuiltinType::UChar);
+  case FormatArg::Count:
+    return !Base.isConstQualified() && Base->isIntegerType() &&
+           !Base->isIncompleteType() && Ctx.getTypeSize(Base) == Bits;
+  case FormatArg::DataPointer:
+  case FormatArg::ProgramPointer:
+    return true;
+  default:
+    llvm_unreachable("non-pointer AVM format argument");
+  }
+}
+
+static void checkAVMFormat(Sema &S, const CallExpr *Call, unsigned First) {
+  const Expr *Fmt = Call->getArg(First - 1)->IgnoreParenImpCasts();
+  if (const auto *Flash = dyn_cast<CallExpr>(Fmt);
+      Flash && Flash->getBuiltinCallee() == AVM::BI__builtin_avm_flash_string)
+    Fmt = Flash->getArg(0)->IgnoreParenImpCasts();
+  const auto *Literal = dyn_cast<StringLiteral>(Fmt);
+  if (!Literal || !Literal->isOrdinary() || Call->isTypeDependent() ||
+      Call->containsUnexpandedParameterPack())
+    return;
+
+  unsigned Next = First;
+  auto Consume = [&](FormatArg Kind, unsigned Bits, StringRef Expected) {
+    if (Next == Call->getNumArgs()) {
+      S.Diag(Fmt->getExprLoc(), diag::warn_printf_insufficient_data_args);
+      return false;
+    }
+    const Expr *Arg = Call->getArg(Next++);
+    if (!Arg->isTypeDependent() &&
+        !matchesFormatArg(S.Context, Arg->getType(), Kind, Bits))
+      S.Diag(Arg->getExprLoc(),
+             diag::warn_format_conversion_argument_type_mismatch)
+          << Expected << Arg->getType() << false << Arg->getSourceRange();
+    return true;
+  };
+
+  StringRef Str = Literal->getString().split('\0').first;
+  while (Str.contains('%')) {
+    Str = Str.drop_front(Str.find('%'));
+    StringRef Start = Str;
+    Str = Str.drop_front();
+    if (Str.consume_front('%'))
+      continue;
+
+    Str = Str.ltrim("-+ #0");
+    auto Field = [&]() {
+      if (Str.consume_front('*'))
+        return Consume(FormatArg::Integer, 16, "int");
+      Str = Str.ltrim("0123456789");
+      return true;
+    };
+    if (!Field())
+      return;
+    bool Precision = Str.consume_front('.');
+    if (Precision && !Field())
+      return;
+    bool HasField = Start.size() - Str.size() != 1;
+
+    StringRef BeforeLength = Str;
+    unsigned Bits = 16;
+    if (Str.consume_front("hh"))
+      Bits = 8;
+    else if (Str.consume_front("ll") || Str.consume_front('j'))
+      Bits = 64;
+    else if (Str.consume_front('l'))
+      Bits = 32;
+    else if (Str.consume_front('w')) {
+      Str.consume_front('f');
+      StringRef Width = Str.take_while(llvm::isDigit);
+      Str = Str.drop_front(Width.size());
+      if (Width.empty() || Width.front() == '0' ||
+          Width.getAsInteger(10, Bits) ||
+          (Bits != 8 && Bits != 16 && Bits != 32 && Bits != 64))
+        Bits = 0;
+    } else if (!Str.empty() && StringRef("hztL").contains(Str.front()))
+      Str = Str.drop_front();
+    StringRef Length = BeforeLength.drop_back(Str.size());
+    if (Str.empty()) {
+      S.Diag(Fmt->getExprLoc(), diag::warn_printf_incomplete_specifier);
+      return;
+    }
+    char Spec = Str.front();
+    Str = Str.drop_front();
+    FormatArg Kind;
+    StringRef Expected;
+    if (StringRef("diuoxXbB").contains(Spec) && Bits && Length != "L") {
+      Kind = FormatArg::Integer;
+      Expected = Bits == 64   ? "64-bit integer"
+                 : Bits == 32 ? "32-bit integer"
+                              : "16-bit integer";
+    } else if (StringRef("fFeEgGaA").contains(Spec) &&
+               (Length.empty() || Length == "l" || Length == "L")) {
+      Kind = FormatArg::Float;
+      Expected = "floating point";
+    } else if (Spec == 'c' && !Precision && (Length.empty() || Length == "l")) {
+      Kind = FormatArg::Integer;
+      Bits = 16;
+      Expected = "int";
+    } else if (Spec == 's' && (Length.empty() || Length == "l")) {
+      Kind = Length.empty() ? FormatArg::String : FormatArg::WideString;
+      Expected = Length.empty() ? "char *" : "wchar_t *";
+    } else if (Spec == 'S' && Length.empty()) {
+      Kind = FormatArg::ProgramString;
+      Expected = "program-space char *";
+    } else if ((Spec == 'p' || Spec == 'P') && Length.empty()) {
+      Kind = Spec == 'P' ? FormatArg::ProgramPointer : FormatArg::DataPointer;
+      Expected = Spec == 'P' ? "program pointer" : "data pointer";
+    } else if (Spec == 'n' && !HasField && Bits && Length != "L") {
+      Kind = FormatArg::Count;
+      Expected = "writable integer pointer of the specified width";
+    } else {
+      S.Diag(Fmt->getExprLoc(), diag::warn_format_invalid_conversion)
+          << Start.drop_back(Str.size());
+      return;
+    }
+    if (!Consume(Kind, Bits, Expected))
+      return;
+  }
+  if (Next < Call->getNumArgs())
+    S.Diag(Call->getArg(Next)->getExprLoc(), diag::warn_printf_data_arg_not_used);
+}
+} // namespace
 
 bool Sema::CheckAVMBuiltinFunctionCall(unsigned BuiltinID, CallExpr *TheCall) {
   unsigned DataSourceArg;
@@ -95,6 +258,8 @@ bool Sema::CheckAVMBuiltinFunctionCall(unsigned BuiltinID, CallExpr *TheCall) {
         BuiltinID == AVM::BI__avm_debug_printf_P)
       FirstVariadicArg = 1;
 
+    if (TheCall->getNumArgs() < FirstVariadicArg)
+      return true;
     for (unsigned I = FirstVariadicArg; I != TheCall->getNumArgs(); ++I) {
       Expr *Arg = TheCall->getArg(I);
       if (Arg->isTypeDependent())
@@ -108,6 +273,8 @@ bool Sema::CheckAVMBuiltinFunctionCall(unsigned BuiltinID, CallExpr *TheCall) {
           << I + 1 << Ty << Arg->getSourceRange();
       Invalid = true;
     }
+    if (!Invalid)
+      checkAVMFormat(*this, TheCall, FirstVariadicArg);
     if (!Invalid && (BuiltinID == AVM::BI__builtin_avm_debug_printf ||
                      BuiltinID == AVM::BI__avm_debug_printf)) {
       DataSourceArg = 0;

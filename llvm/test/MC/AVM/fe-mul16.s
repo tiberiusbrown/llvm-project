@@ -12,6 +12,9 @@
 # DIS-COUNT-64: mul16
 # OBJ-COUNT-64: mul16
 # NORELOC: Relocations [
+# NORELOC-NEXT: Section {{.*}} .rela.text {
+# NORELOC-NEXT: 0x0 R_AVM_ALIGN - 0x182
+# NORELOC-NEXT: }
 # NORELOC-NEXT: ]
 mul16 r0, r0
 # CHECK: mul16 r0, r0{{.*}}encoding: [0xfe,0x00]

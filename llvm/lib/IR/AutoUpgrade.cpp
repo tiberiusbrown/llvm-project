@@ -7242,6 +7242,7 @@ bool llvm::UpgradeModuleFlags(Module &M) {
 
   bool HasObjCFlag = false, HasClassProperties = false;
   bool HasSwiftVersionFlag = false;
+  bool HasWCharSize = false, HasAVMABI = false;
   uint8_t SwiftMajorVersion, SwiftMinorVersion;
   uint32_t SwiftABIVersion;
   auto Int8Ty = Type::getInt8Ty(M.getContext());
@@ -7267,6 +7268,10 @@ bool llvm::UpgradeModuleFlags(Module &M) {
       HasObjCFlag = true;
     if (ID->getString() == "Objective-C Class Properties")
       HasClassProperties = true;
+    if (M.getTargetTriple().getArch() == Triple::avm) {
+      HasWCharSize |= ID->getString() == "wchar_size";
+      HasAVMABI |= ID->getString() == "avm.abi";
+    }
     // Upgrade PIC from Error/Max to Min.
     if (ID->getString() == "PIC Level") {
       if (auto *Behavior =
@@ -7380,6 +7385,14 @@ bool llvm::UpgradeModuleFlags(Module &M) {
         Changed = true;
       }
     }
+  }
+
+  // Pre-V3 AVM Clang modules carry wchar_size but lack the object ABI flag.
+  // Mark them before LTO can merge their incompatible record arguments and
+  // member-pointer constants into a V3 module. Leave plain LLVM IR alone.
+  if (HasWCharSize && !HasAVMABI) {
+    M.addModuleFlag(Module::Error, "avm.abi", 2);
+    Changed = true;
   }
 
   // "Objective-C Class Properties" is recently added for Objective-C. We

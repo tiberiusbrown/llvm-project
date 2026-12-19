@@ -18,6 +18,9 @@
 # OBJ-COUNT-64: sdiv16
 # OBJ-COUNT-64: srem16
 # NORELOC: Relocations [
+# NORELOC-NEXT: Section {{.*}} .rela.text {
+# NORELOC-NEXT: 0x0 R_AVM_ALIGN - 0x182
+# NORELOC-NEXT: }
 # NORELOC-NEXT: ]
 
 # Exhaustive EC matrix: every operation selector and every rD/rS encoding.

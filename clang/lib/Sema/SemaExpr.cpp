@@ -58,6 +58,7 @@
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaFixItUtils.h"
 #include "clang/Sema/SemaHLSL.h"
+#include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenCL.h"
 #include "clang/Sema/SemaOpenMP.h"
@@ -4472,6 +4473,26 @@ static void warnOnSizeofOnArrayDecay(Sema &S, SourceLocation Loc, QualType T,
                                              << ICE->getSubExpr()->getType();
 }
 
+static bool CheckAVMSizeofResult(Sema &S, QualType Ty, SourceLocation Loc,
+                                 SourceRange Range) {
+  ASTContext &Ctx = S.Context;
+  if (Ctx.getTargetInfo().getTriple().getArch() != llvm::Triple::avm)
+    return false;
+
+  Ty = Ty.getNonReferenceType();
+  if (Ty->isVariableArrayType())
+    return false;
+
+  auto Size = Ctx.getTypeSizeInCharsIfKnown(Ty);
+  llvm::APInt Max =
+      llvm::APInt::getMaxValue(Ctx.getIntWidth(Ctx.getSizeType()));
+  if (!Size || static_cast<uint64_t>(Size->getQuantity()) <= Max.getZExtValue())
+    return false;
+
+  S.Diag(Loc, diag::err_avm_sizeof_too_large) << Ty << Max << Range;
+  return true;
+}
+
 bool Sema::CheckUnaryExprOrTypeTraitOperand(Expr *E,
                                             UnaryExprOrTypeTrait ExprKind) {
   QualType ExprTy = E->getType();
@@ -4568,6 +4589,10 @@ bool Sema::CheckUnaryExprOrTypeTraitOperand(Expr *E,
   }
 
   if (ExprKind == UETT_SizeOf) {
+    if (CheckAVMSizeofResult(*this, ExprTy, E->getExprLoc(),
+                             E->getSourceRange()))
+      return true;
+
     if (const auto *DeclRef = dyn_cast<DeclRefExpr>(E->IgnoreParens())) {
       if (const auto *PVD = dyn_cast<ParmVarDecl>(DeclRef->getFoundDecl())) {
         QualType OType = PVD->getOriginalType();
@@ -4837,6 +4862,10 @@ bool Sema::CheckUnaryExprOrTypeTraitOperand(QualType ExprType,
     Diag(OpLoc, diag::err_sizeof_alignof_function_type) << KWName << ExprRange;
     return true;
   }
+
+  if (ExprKind == UETT_SizeOf &&
+      CheckAVMSizeofResult(*this, ExprType, OpLoc, ExprRange))
+    return true;
 
   if (ExprKind == UETT_CountOf) {
     // The type has to be an array type. We already checked for incomplete
@@ -8846,6 +8875,21 @@ static QualType checkConditionalBlockPointerCompatibility(Sema &S,
   return checkConditionalPointerCompatibility(S, LHS, RHS, Loc);
 }
 
+bool clang::hasAVMPointerAddressSpaceMismatch(const ASTContext &Ctx,
+                                              QualType First, QualType Second) {
+  if (Ctx.getTargetInfo().getTriple().getArch() != llvm::Triple::avm)
+    return false;
+
+  auto GetAddressSpace = [&](QualType Pointee) {
+    // An unqualified function type lowers to AVM's program address space.
+    if (Pointee->isFunctionType() && !Pointee.hasAddressSpace())
+      return 1u;
+    return Ctx.getTargetAddressSpace(Pointee.getAddressSpace());
+  };
+  return GetAddressSpace(First) != GetAddressSpace(Second) ||
+         !First.isAddressSpaceOverlapping(Second, Ctx);
+}
+
 /// Return the resulting type when the operands are both pointers.
 static QualType
 checkConditionalObjectPointersCompatibility(Sema &S, ExprResult &LHS,
@@ -8858,6 +8902,13 @@ checkConditionalObjectPointersCompatibility(Sema &S, ExprResult &LHS,
   // get the "pointed to" types
   QualType lhptee = LHSTy->castAs<PointerType>()->getPointeeType();
   QualType rhptee = RHSTy->castAs<PointerType>()->getPointeeType();
+
+  if (hasAVMPointerAddressSpaceMismatch(S.Context, lhptee, rhptee)) {
+    S.Diag(Loc, diag::err_typecheck_op_on_nonoverlapping_address_space_pointers)
+        << LHSTy << RHSTy << 2 /* conditional */ << LHS.get()->getSourceRange()
+        << RHS.get()->getSourceRange();
+    return QualType();
+  }
 
   // ignore qualifiers on void (C99 6.5.15p3, clause 6)
   if (lhptee->isVoidType() && rhptee->isIncompleteOrObjectType()) {
@@ -9584,6 +9635,10 @@ static AssignConvertType checkPointerTypesForAssignment(Sema &S,
                                                         SourceLocation Loc) {
   assert(LHSType.isCanonical() && "LHS not canonicalized!");
   assert(RHSType.isCanonical() && "RHS not canonicalized!");
+
+  if (hasAVMPointerAddressSpaceMismatch(S.Context, LHSType->getPointeeType(),
+                                        RHSType->getPointeeType()))
+    return AssignConvertType::IncompatiblePointerDiscardsQualifiers;
 
   // get the "pointed to" type (ignoring qualifiers at the top level)
   const Type *lhptee, *rhptee;
@@ -13312,22 +13367,28 @@ QualType Sema::CheckCompareOperands(ExprResult &LHS, ExprResult &RHS,
       return QualType();
   }
 
+  if (LHSType->isPointerType() && RHSType->isPointerType() &&
+      hasAVMPointerAddressSpaceMismatch(Context, LHSType->getPointeeType(),
+                                        RHSType->getPointeeType())) {
+    if (!IsOrdered && LHSIsNull) {
+      LHS = ImpCastExprToType(LHS.get(), RHSType, CK_NullToPointer);
+      return computeResultTy();
+    }
+    if (!IsOrdered && RHSIsNull) {
+      RHS = ImpCastExprToType(RHS.get(), LHSType, CK_NullToPointer);
+      return computeResultTy();
+    }
+    Diag(Loc, diag::err_typecheck_op_on_nonoverlapping_address_space_pointers)
+        << LHSType << RHSType << 0 /* comparison */
+        << LHS.get()->getSourceRange() << RHS.get()->getSourceRange();
+    return QualType();
+  }
+
   if ((LHSType->isIntegerType() && !LHSIsNull) ||
       (RHSType->isIntegerType() && !RHSIsNull)) {
     // Skip normal pointer conversion checks in this case; we have better
     // diagnostics for this below.
   } else if (getLangOpts().CPlusPlus) {
-    if (LHSType->isPointerType() && RHSType->isPointerType() && !LHSIsNull &&
-        !RHSIsNull &&
-        Context.getTargetInfo().getTriple().getArch() == llvm::Triple::avm &&
-        !LHSType->getPointeeType().isAddressSpaceOverlapping(
-            RHSType->getPointeeType(), Context)) {
-      Diag(Loc, diag::err_typecheck_op_on_nonoverlapping_address_space_pointers)
-          << LHSType << RHSType << 0 /* comparison */
-          << LHS.get()->getSourceRange() << RHS.get()->getSourceRange();
-      return QualType();
-    }
-
     // Equality comparison of a function pointer to a void pointer is invalid,
     // but we allow it as an extension.
     // FIXME: If we really want to allow this, should it be part of composite
@@ -13404,10 +13465,7 @@ QualType Sema::CheckCompareOperands(ExprResult &LHS, ExprResult &RHS,
     }
     if (LCanPointeeTy != RCanPointeeTy) {
       // Treat NULL constant as a special case in OpenCL.
-      if ((getLangOpts().OpenCL ||
-           Context.getTargetInfo().getTriple().getArch() ==
-               llvm::Triple::avm) &&
-          !LHSIsNull && !RHSIsNull) {
+      if (getLangOpts().OpenCL && !LHSIsNull && !RHSIsNull) {
         if (!LCanPointeeTy.isAddressSpaceOverlapping(RCanPointeeTy,
                                                      getASTContext())) {
           Diag(Loc,
@@ -18042,7 +18100,9 @@ bool Sema::DiagnoseAssignmentResult(AssignConvertType ConvTy,
 
     Qualifiers lhq = SrcType->getPointeeType().getQualifiers();
     Qualifiers rhq = DstType->getPointeeType().getQualifiers();
-    if (lhq.getAddressSpace() != rhq.getAddressSpace()) {
+    if (lhq.getAddressSpace() != rhq.getAddressSpace() ||
+        hasAVMPointerAddressSpaceMismatch(Context, SrcType->getPointeeType(),
+                                          DstType->getPointeeType())) {
       DiagKind = diag::err_typecheck_incompatible_address_space;
       break;
     } else if (lhq.getObjCLifetime() != rhq.getObjCLifetime()) {

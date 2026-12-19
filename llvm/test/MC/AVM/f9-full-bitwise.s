@@ -11,6 +11,9 @@
 # 48 compact spellings. Full compact/compact pairs must choose primary bytes.
 
 # NORELOC: Relocations [
+# NORELOC-NEXT: Section {{.*}} .rela.text {
+# NORELOC-NEXT: 0x0 R_AVM_ALIGN - 0x182
+# NORELOC-NEXT: }
 # NORELOC-NEXT: ]
 
 and r0, r0

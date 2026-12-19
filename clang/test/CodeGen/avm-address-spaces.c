@@ -25,6 +25,8 @@ prog_ptr computed_boundary(prog_ptr base, long index) {
   consume_program(result);
   return result;
 }
+function_ptr explicit_null_function(void) { return (function_ptr)(void *)0; }
+int compare_null_function(function_ptr f) { return f == (void *)0; }
 
 struct pointer_record { char tag; prog_ptr pointer; };
 prog_ptr program_array[2];
@@ -53,6 +55,10 @@ _Static_assert(_Alignof(function_ptr) == 1, "function pointer alignment");
 // CHECK: inttoptr i24 {{.*}} to ptr addrspace(1)
 // CHECK-LABEL: define{{.*}} i16 @equal_program(ptr addrspace(1) noundef %a, ptr addrspace(1) noundef %b)
 // CHECK: icmp eq ptr addrspace(1) {{.*}}, {{.*}}
+// CHECK-LABEL: define{{.*}} ptr addrspace(1) @explicit_null_function()
+// CHECK: ret ptr addrspace(1) null
+// CHECK-LABEL: define{{.*}} i16 @compare_null_function(
+// CHECK: icmp eq ptr addrspace(1) {{.*}}, null
 // CHECK-NOT: addrspacecast
 
 // DRIVER-IR: load i8, ptr addrspace(1)

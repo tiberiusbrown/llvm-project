@@ -34,6 +34,18 @@ struct OversizedRecord { // expected-error {{exceeds maximum allowed size of 167
 };
 extern const struct OversizedRecord AS1 oversized_record; // expected-error {{too large for the address space (maximum allowed size of 16'777'215 bytes)}}
 
+extern const unsigned char AS1 size_max_array[65535UL];
+extern const unsigned char AS1 unrepresentable_size_array[65536UL];
+_Static_assert(sizeof(size_max_array) == 65535U, "");
+_Static_assert(__alignof__(unrepresentable_size_array) == 1, "");
+
+void unrepresentable_size(void) {
+  (void)sizeof(unrepresentable_size_array); // expected-error {{exceeds the maximum value representable by size_t}}
+  (void)(unsigned long)sizeof(program_record); // expected-error {{exceeds the maximum value representable by size_t}}
+  (void)sizeof(union LargeUnion); // expected-error {{exceeds the maximum value representable by size_t}}
+  (void)sizeof(unsigned char[65536UL]); // expected-error {{exceeds the maximum value representable by size_t}}
+}
+
 #define X2(x) x, x
 #define X4(x) X2(x), X2(x)
 #define X8(x) X4(x), X4(x)
@@ -65,6 +77,10 @@ void local_ram(void) {
 }
 
 #ifdef __cplusplus
+void unrepresentable_reference_size() {
+  (void)sizeof(LargeArray &); // expected-error {{exceeds the maximum value representable by size_t}}
+}
+
 void new_ram() {
   (void)new unsigned long long[8192]; // expected-error {{array is too large}}
   (void)new LargeRecord; // expected-error {{too large for the address space (maximum allowed size of 65'535 bytes)}}

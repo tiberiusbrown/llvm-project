@@ -11,6 +11,9 @@
 # RUN: ld.lld -Ttext=0x10000 %t/chain.o -o %t/chain.out
 # RUN: llvm-readobj --sections %t/chain.out | FileCheck %s --check-prefix=CHAIN-SIZE
 # RUN: llvm-objdump -s -j .text %t/chain.out | FileCheck %s --check-prefix=CHAIN-BYTES
+# RUN: llvm-mc -triple=avm -filetype=obj %t/oscillating.s -o %t/oscillating.o
+# RUN: ld.lld -Ttext=0x10000 %t/oscillating.o -o %t/oscillating.out
+# RUN: llvm-objdump -d %t/oscillating.out | FileCheck %s --check-prefix=OSCILLATING
 
 # A forward jump is initially one byte beyond the direct range after accounting
 # for its own shrink. A later direct jump removes two more bytes, making it fit.
@@ -29,6 +32,14 @@
 # CHAIN-SIZE: Name: .text
 # CHAIN-SIZE: Size: 130
 # CHAIN-BYTES: 10000 d47fd47d d47b
+
+# The first jump can only use two bytes while the second jump is also short.
+# Shrinking the first jump moves the second jump out of its short range.
+# Retain the first jump's three-byte form and the second's two-byte form.
+# OSCILLATING: 10000: e0 7f 00{{.*}}jmp16{{.*}}<first>
+# OSCILLATING-NEXT: 10003: d4 7f{{.*}}jmp8{{.*}}<second>
+# OSCILLATING: 00010082 <first>:
+# OSCILLATING: 00010084 <second>:
 
 #--- short-cascade.s
 .text
@@ -54,3 +65,15 @@ jmp target
 .zero 123
 target:
 .byte 0
+
+#--- oscillating.s
+.text
+jmp first
+jmp second
+.zero 124
+.p2align 1
+first:
+nop
+.p2align 2
+second:
+ret

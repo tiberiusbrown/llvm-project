@@ -18381,16 +18381,27 @@ bool IntExprEvaluator::VisitBuiltinCallExpr(const CallExpr *E,
     CharUnits Size = CharUnits::fromQuantity(SizeVal.getZExtValue());
     if (Size.isPowerOfTwo()) {
       // Check against inlining width.
-      unsigned InlineWidthBits =
-          Info.Ctx.getTargetInfo().getMaxAtomicInlineWidth();
+      const TargetInfo &Target = Info.Ctx.getTargetInfo();
+      unsigned InlineWidthBits = Target.getMaxAtomicInlineWidth();
       if (Size <= Info.Ctx.toCharUnitsFromBits(InlineWidthBits)) {
         if (BuiltinOp == Builtin::BI__c11_atomic_is_lock_free ||
             Size == CharUnits::One())
           return Success(1, E);
 
+        const Expr *PtrArg = E->getArg(1);
+        if (Target.hasBuiltinAtomic(Info.Ctx.toBits(Size),
+                                    Target.getCharWidth())) {
+          // The result does not depend on the pointer value. Runtime queries
+          // still evaluate pointer expressions with side effects.
+          if (BuiltinOp == Builtin::BI__atomic_is_lock_free &&
+              PtrArg->HasSideEffects(Info.Ctx) &&
+              !EvaluateIgnoredValue(Info, PtrArg))
+            return false;
+          return Success(1, E);
+        }
+
         // If the pointer argument can be evaluated to a compile-time constant
         // integer (or nullptr), check if that value is appropriately aligned.
-        const Expr *PtrArg = E->getArg(1);
         Expr::EvalResult ExprResult;
         APSInt IntResult;
         if (PtrArg->EvaluateAsRValue(ExprResult, Info.Ctx) &&

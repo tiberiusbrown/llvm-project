@@ -22,6 +22,10 @@
 
 namespace clang {
 
+/// Check address-space compatibility of two pointee types on AVM.
+bool hasAVMPointerAddressSpaceMismatch(const ASTContext &Ctx, QualType First,
+                                       QualType Second);
+
 inline bool
 FTIHasSingleVoidParameter(const DeclaratorChunk::FunctionTypeInfo &FTI) {
   return FTI.NumParams == 1 && !FTI.isVariadic &&

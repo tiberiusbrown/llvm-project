@@ -22,6 +22,7 @@
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Pass.h"
+#include "llvm/Support/AtomicOrdering.h"
 
 using namespace llvm;
 
@@ -61,7 +62,7 @@ bool isEightByteAccess(const Value *Pointer, Type *Ty) {
 // has the same width. The runtime ignores the value, because the single-threaded model has no
 // ordering to enforce, so it only documents the request.
 Value *orderArgument(IRBuilder<> &B, AtomicOrdering Order) {
-  return B.getInt16(static_cast<uint16_t>(Order));
+  return B.getInt16(static_cast<uint16_t>(toCABI(Order)));
 }
 
 // Calls a runtime helper with the given signature, creating the declaration when needed.

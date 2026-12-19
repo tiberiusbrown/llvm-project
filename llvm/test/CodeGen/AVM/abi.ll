@@ -120,6 +120,28 @@ define void @call_narrow(i16 %value) {
   ret void
 }
 
+declare void @consume_narrow_words(i9 zeroext, i9 signext, i15 signext)
+
+define void @call_narrow_words() {
+; CHECK-LABEL: call_narrow_words:
+; CHECK-DAG:   ldi16 r4, 427
+; CHECK-DAG:   ldi8 r5, 128
+; CHECK-DAG:   ldi16 r6, 49152
+; CHECK:       jmp consume_narrow_words
+  call void @consume_narrow_words(i9 zeroext 427, i9 signext 128,
+                                  i15 signext -16384)
+  ret void
+}
+
+define i16 @high_bit_of_narrow_word(i9 zeroext %value) {
+; CHECK-LABEL: high_bit_of_narrow_word:
+; CHECK:       lsr16i r4, 8
+; CHECK:       ret
+  %extended = zext i9 %value to i16
+  %high = lshr i16 %extended, 8
+  ret i16 %high
+}
+
 define i64 @identity64(i64 %x) {
 ; CHECK-LABEL: identity64:
 ; CHECK:       ret
@@ -146,8 +168,8 @@ define i1 @computed_program_equal(ptr addrspace(1) %base, i16 %offset,
                                   ptr addrspace(1) %other) {
 ; CHECK-LABEL: computed_program_equal:
 ; CHECK:       add32
+; The second pointer arrives in a three-byte stack slot.
 ; CHECK:       zext8 r5
-; CHECK-NEXT:  zext8 r7
 ; CHECK-NEXT:  cmp32
 ; CHECK:       ret
   %computed = getelementptr i8, ptr addrspace(1) %base, i16 %offset

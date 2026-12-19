@@ -24,16 +24,25 @@ class AVMABIInfo final : public DefaultABIInfo {
       return ABIArgInfo::getDirect(CoerceTy);
     }
 
-    return ABIArgInfo::getIndirect(CharUnits::One(),
-                                   getDataLayout().getAllocaAddrSpace(),
-                                   /*ByVal=*/!IsReturn);
+    return ABIArgInfo::getIndirect(
+        CharUnits::One(), getDataLayout().getAllocaAddrSpace(),
+        /*ByVal=*/!IsReturn,
+        /*Realign=*/!IsReturn &&
+            getContext().getTypeAlignInChars(Ty) > CharUnits::One());
   }
 
   ABIArgInfo classify(QualType Ty, bool IsReturn) const {
     if (Ty->isVoidType())
       return ABIArgInfo::getIgnore();
-    if (isAggregateTypeForABI(Ty))
+    if (isAggregateTypeForABI(Ty)) {
+      if (!IsReturn) {
+        if (CGCXXABI::RecordArgABI RAA = getRecordArgABI(Ty, getCXXABI()))
+          return getNaturalAlignIndirect(Ty,
+                                         getDataLayout().getAllocaAddrSpace(),
+                                         RAA == CGCXXABI::RAA_DirectInMemory);
+      }
       return classifyAggregate(Ty, IsReturn);
+    }
     if (!IsReturn && isPromotableIntegerTypeForABI(Ty))
       return ABIArgInfo::getExtend(Ty);
     return ABIArgInfo::getDirect();
@@ -51,10 +60,11 @@ public:
 
   RValue EmitVAArg(CodeGenFunction &CGF, Address VAListAddr, QualType Ty,
                    AggValueSlot Slot) const override {
-    bool IsIndirect =
-        isAggregateTypeForABI(Ty) && getContext().getTypeSize(Ty) > 32;
-    return emitVoidPtrVAArg(CGF, VAListAddr, Ty, IsIndirect,
-                            getContext().getTypeInfoInChars(Ty),
+    ABIArgInfo Arg = classify(Ty, /*IsReturn=*/false);
+    TypeInfoChars Info = getContext().getTypeInfoInChars(Ty);
+    if (Arg.isIndirect())
+      Info.Align = Arg.getIndirectAlign();
+    return emitVoidPtrVAArg(CGF, VAListAddr, Ty, Arg.isIndirect(), Info,
                             CharUnits::One(), /*AllowHigherAlign=*/false, Slot);
   }
 };

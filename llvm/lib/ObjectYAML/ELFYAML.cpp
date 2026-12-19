@@ -262,8 +262,10 @@ void ScalarBitSetTraits<ELFYAML::ELF_EF>::bitset(IO &IO,
 #define BCaseMask(X, M) IO.maskedBitSetCase(Value, #X, ELF::X, ELF::M)
   switch (Object->getMachine()) {
   case ELF::EM_AVM:
-    BCase(EF_AVM_ABI_V1);
-    BCase(EF_AVM_ABI_V2);
+    // AVM encodes a version number, not independent bits.
+    IO.maskedBitSetCase(Value, "EF_AVM_ABI_V1", ELF::EF_AVM_ABI_V1, UINT32_MAX);
+    IO.maskedBitSetCase(Value, "EF_AVM_ABI_V2", ELF::EF_AVM_ABI_V2, UINT32_MAX);
+    IO.maskedBitSetCase(Value, "EF_AVM_ABI_V3", ELF::EF_AVM_ABI_V3, UINT32_MAX);
     break;
   case ELF::EM_ARM:
     BCase(EF_ARM_SOFT_FLOAT);

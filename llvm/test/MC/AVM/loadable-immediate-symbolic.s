@@ -58,6 +58,7 @@ ldi16 r3, %lo16(symbol)
 
 # RELOC: Relocations [
 # RELOC: Section {{.*}} .rela.text {
+# RELOC-NEXT: 0x0 R_AVM_ALIGN - 0x182
 # RELOC-NEXT: 0x1 R_AVM_PROG_HI8 symbol 0x0
 # RELOC-NEXT: 0x3 R_AVM_PROG_HI8 symbol 0x0
 # RELOC-NEXT: 0x5 R_AVM_PROG_HI8 symbol 0x0

@@ -561,6 +561,48 @@ static llvm::Value *EmitPostAtomicMinMax(CGBuilderTy &Builder,
   return Builder.CreateSelect(Cmp, OldVal, RHS, "newval");
 }
 
+static bool usesAtomicPointerElementOffset(const AtomicExpr *E) {
+  return E->getOp() == AtomicExpr::AO__c11_atomic_fetch_add ||
+         E->getOp() == AtomicExpr::AO__c11_atomic_fetch_sub || E->isOpenCL() ||
+         E->isHIP();
+}
+
+static llvm::Value *emitAVMPackedPointerUpdate(
+    CodeGenFunction &CGF, AtomicExpr *E, Address Ptr, llvm::Value *Index,
+    llvm::AtomicOrdering Order, bool Subtract, bool ReturnNew) {
+  auto &Builder = CGF.Builder;
+  QualType PointerTy = E->getValueType().getUnqualifiedType();
+  llvm::Type *IndexTy =
+      CGF.CGM.getDataLayout().getIndexType(CGF.ConvertType(PointerTy));
+  Index = Builder.CreateSExtOrTrunc(Index, IndexTy);
+  if (Subtract)
+    Index = Builder.CreateNeg(Index);
+
+  // C11, OpenCL, and HIP use element counts. GNU atomics use byte offsets.
+  if (usesAtomicPointerElementOffset(E)) {
+    CharUnits ElementSize =
+        CGF.getContext().getTypeSizeInChars(PointerTy->getPointeeType());
+    Index = Builder.CreateMul(
+        Index, llvm::ConstantInt::get(IndexTy, ElementSize.getQuantity()));
+  }
+
+  // The temporaries used by the compare-and-exchange loop hold ordinary
+  // pointers with the same packed representation as the atomic object.
+  LValue PointerLVal = CGF.MakeAddrLValue(Ptr, PointerTy);
+  AtomicInfo Atomics(CGF, PointerLVal);
+  llvm::Value *Result = nullptr;
+  Atomics.EmitAtomicUpdate(
+      Order,
+      [&](RValue Old) {
+        llvm::Value *Previous = Old.getScalarVal();
+        llvm::Value *Next = Builder.CreateGEP(CGF.Int8Ty, Previous, Index);
+        Result = ReturnNew ? Next : Previous;
+        return RValue::get(Next);
+      },
+      E->isVolatile());
+  return Result;
+}
+
 static void EmitAtomicOp(CodeGenFunction &CGF, AtomicExpr *E, Address Dest,
                          Address Ptr, Address Val1, Address Val2,
                          Address ExpectedResult, llvm::Value *IsWeak,
@@ -835,6 +877,16 @@ static void EmitAtomicOp(CodeGenFunction &CGF, AtomicExpr *E, Address Dest,
   }
 
   llvm::Value *LoadVal1 = CGF.Builder.CreateLoad(Val1);
+  if (Size == 3 && E->getValueType()->isPointerType() &&
+      CGF.CGM.getTriple().getArch() == llvm::Triple::avm) {
+    assert((Op == llvm::AtomicRMWInst::Add || Op == llvm::AtomicRMWInst::Sub) &&
+           "expected packed pointer addition or subtraction");
+    llvm::Value *Result = emitAVMPackedPointerUpdate(
+        CGF, E, Ptr, LoadVal1, Order, Op == llvm::AtomicRMWInst::Sub, PostOp != 0);
+    auto *I = CGF.Builder.CreateStore(Result, Dest);
+    CGF.addInstToCurrentSourceAtom(I, Result);
+    return;
+  }
   llvm::AtomicRMWInst *RMWI =
       CGF.emitAtomicRMWInst(Op, Ptr, LoadVal1, Order, Scope, E);
   RMWI->setVolatile(E->isVolatile());
@@ -973,7 +1025,8 @@ RValue CodeGenFunction::EmitAtomicExpr(AtomicExpr *E) {
   CharUnits MaxInlineWidth =
       getContext().toCharUnitsFromBits(MaxInlineWidthInBits);
   DiagnosticsEngine &Diags = CGM.getDiags();
-  bool Misaligned = !Ptr.getAlignment().isMultipleOf(TInfo.Width);
+  bool IsAVM = CGM.getTriple().getArch() == llvm::Triple::avm;
+  bool Misaligned = !IsAVM && !Ptr.getAlignment().isMultipleOf(TInfo.Width);
   bool Oversized = getContext().toBits(TInfo.Width) > MaxInlineWidthInBits;
   if (Misaligned) {
     Diags.Report(E->getBeginLoc(), diag::warn_atomic_op_misaligned)
@@ -989,12 +1042,13 @@ RValue CodeGenFunction::EmitAtomicExpr(AtomicExpr *E) {
   // AVM's runtime ignores memory orders, and a stronger order never violates a requested one. A
   // runtime-selected order therefore becomes seq_cst, which emits the operation once instead of
   // once per order combination. That keeps the -O0 frames of libc++'s atomic wrappers small.
-  if (CGM.getTriple().getArch() == llvm::Triple::avm &&
-      !isa<llvm::ConstantInt>(Order))
+  if (IsAVM && !isa<llvm::ConstantInt>(Order))
     Order = llvm::ConstantInt::get(
         Order->getType(), static_cast<uint64_t>(llvm::AtomicOrderingCABI::seq_cst));
   llvm::Value *Scope =
       E->getScopeModel() ? EmitScalarExpr(E->getScope()) : nullptr;
+  bool UsePackedPointerUpdate = false;
+
   switch (E->getOp()) {
   case AtomicExpr::AO__c11_atomic_init:
   case AtomicExpr::AO__opencl_atomic_init:
@@ -1043,8 +1097,7 @@ RValue CodeGenFunction::EmitAtomicExpr(AtomicExpr *E) {
       Val2 = EmitValToTemp(*this, E->getVal2());
     OrderFail = EmitScalarExpr(E->getOrderFail());
     // The same AVM policy as for the success order. seq_cst is a valid failure order.
-    if (CGM.getTriple().getArch() == llvm::Triple::avm &&
-        !isa<llvm::ConstantInt>(OrderFail))
+    if (IsAVM && !isa<llvm::ConstantInt>(OrderFail))
       OrderFail = llvm::ConstantInt::get(
           OrderFail->getType(),
           static_cast<uint64_t>(llvm::AtomicOrderingCABI::seq_cst));
@@ -1061,48 +1114,49 @@ RValue CodeGenFunction::EmitAtomicExpr(AtomicExpr *E) {
   case AtomicExpr::AO__hip_atomic_fetch_sub:
   case AtomicExpr::AO__opencl_atomic_fetch_add:
   case AtomicExpr::AO__opencl_atomic_fetch_sub:
-    if (MemTy->isPointerType()) {
-      // For pointer arithmetic, we're required to do a bit of math:
-      // adding 1 to an int* is not the same as adding 1 to a uintptr_t.
-      // ... but only for the C11 builtins. The GNU builtins expect the
-      // user to multiply by sizeof(T).
-      QualType Val1Ty = E->getVal1()->getType();
-      llvm::Value *Val1Scalar = EmitScalarExpr(E->getVal1());
-      CharUnits PointeeIncAmt =
-          getContext().getTypeSizeInChars(MemTy->getPointeeType());
-      Val1Scalar = Builder.CreateMul(Val1Scalar, CGM.getSize(PointeeIncAmt));
-      auto Temp = CreateMemTempWithoutCast(Val1Ty, ".atomictmp");
-      Val1 = Temp;
-      EmitStoreOfScalar(Val1Scalar, MakeAddrLValue(Temp, Val1Ty));
-      break;
-    }
-    [[fallthrough]];
   case AtomicExpr::AO__atomic_fetch_add:
-  case AtomicExpr::AO__atomic_fetch_max:
-  case AtomicExpr::AO__atomic_fetch_min:
   case AtomicExpr::AO__atomic_fetch_sub:
   case AtomicExpr::AO__atomic_add_fetch:
+  case AtomicExpr::AO__atomic_sub_fetch:
+  case AtomicExpr::AO__scoped_atomic_fetch_add:
+  case AtomicExpr::AO__scoped_atomic_fetch_sub:
+  case AtomicExpr::AO__scoped_atomic_add_fetch:
+  case AtomicExpr::AO__scoped_atomic_sub_fetch:
+    if (MemTy->isPointerType()) {
+      UsePackedPointerUpdate = IsAVM && Size == 3;
+      // The packed update scales in the full pointer width when it builds
+      // the new pointer in the compare-and-exchange loop.
+      if (!UsePackedPointerUpdate && usesAtomicPointerElementOffset(E)) {
+        QualType Val1Ty = E->getVal1()->getType();
+        llvm::Value *Val1Scalar = EmitScalarExpr(E->getVal1());
+        CharUnits PointeeIncAmt =
+            getContext().getTypeSizeInChars(MemTy->getPointeeType());
+        Val1Scalar = Builder.CreateMul(Val1Scalar, CGM.getSize(PointeeIncAmt));
+        auto Temp = CreateMemTempWithoutCast(Val1Ty, ".atomictmp");
+        Val1 = Temp;
+        EmitStoreOfScalar(Val1Scalar, MakeAddrLValue(Temp, Val1Ty));
+        break;
+      }
+    }
+    [[fallthrough]];
+  case AtomicExpr::AO__atomic_fetch_max:
+  case AtomicExpr::AO__atomic_fetch_min:
   case AtomicExpr::AO__atomic_max_fetch:
   case AtomicExpr::AO__atomic_min_fetch:
-  case AtomicExpr::AO__atomic_sub_fetch:
   case AtomicExpr::AO__c11_atomic_fetch_max:
   case AtomicExpr::AO__c11_atomic_fetch_min:
   case AtomicExpr::AO__opencl_atomic_fetch_max:
   case AtomicExpr::AO__opencl_atomic_fetch_min:
   case AtomicExpr::AO__hip_atomic_fetch_max:
   case AtomicExpr::AO__hip_atomic_fetch_min:
-  case AtomicExpr::AO__scoped_atomic_fetch_add:
   case AtomicExpr::AO__scoped_atomic_fetch_max:
   case AtomicExpr::AO__scoped_atomic_fetch_min:
-  case AtomicExpr::AO__scoped_atomic_fetch_sub:
   case AtomicExpr::AO__scoped_atomic_fetch_fminimum:
   case AtomicExpr::AO__scoped_atomic_fetch_fmaximum:
   case AtomicExpr::AO__scoped_atomic_fetch_fminimum_num:
   case AtomicExpr::AO__scoped_atomic_fetch_fmaximum_num:
-  case AtomicExpr::AO__scoped_atomic_add_fetch:
   case AtomicExpr::AO__scoped_atomic_max_fetch:
   case AtomicExpr::AO__scoped_atomic_min_fetch:
-  case AtomicExpr::AO__scoped_atomic_sub_fetch:
     [[fallthrough]];
 
   case AtomicExpr::AO__atomic_fetch_and:
@@ -1194,7 +1248,8 @@ RValue CodeGenFunction::EmitAtomicExpr(AtomicExpr *E) {
   // the size-optimized libcall variants, which are only valid up to 16 bytes.)
   //
   // See: https://llvm.org/docs/Atomics.html#libcalls-atomic
-  if (UseLibcall) {
+  // Use the ordinary ordering dispatch for the packed pointer update loop.
+  if (UseLibcall && !UsePackedPointerUpdate) {
     CallArgList Args;
     // For non-optimized library calls, the size is the first parameter.
     Args.add(RValue::get(llvm::ConstantInt::get(SizeTy, Size)),
@@ -1940,7 +1995,10 @@ void AtomicInfo::EmitAtomicUpdateLibcall(
 
   Address ExpectedAddr = CreateTempAlloca();
 
-  EmitAtomicLoadLibcall(ExpectedAddr.emitRawPointer(CGF), AO, IsVolatile);
+  bool IsAVMPackedPointer = AtomicSizeInBits == 24 && ValueTy->isPointerType() &&
+                            CGF.CGM.getTriple().getArch() == llvm::Triple::avm;
+  EmitAtomicLoadLibcall(ExpectedAddr.emitRawPointer(CGF),
+                        IsAVMPackedPointer ? Failure : AO, IsVolatile);
   auto *ContBB = CGF.createBasicBlock("atomic_cont");
   auto *ExitBB = CGF.createBasicBlock("atomic_exit");
   CGF.EmitBlock(ContBB);

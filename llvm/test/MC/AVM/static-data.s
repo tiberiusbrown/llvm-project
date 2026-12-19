@@ -14,7 +14,7 @@
 .section .data.vars,"aw",@progbits
 .byte 7
 
-# SECTIONS: Flags [ (0x2)
+# SECTIONS: Flags [ (0x3)
 # SECTIONS: Name: .data
 # SECTIONS: Type: SHT_PROGBITS
 # SECTIONS: Flags [ (0x20000003)

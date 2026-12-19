@@ -158,6 +158,10 @@ class PointerAnalysis {
     APInt N(DL.getIndexSizeInBits(G.getPointerAddressSpace()), 0);
     bool Constant = G.accumulateConstantOffset(DL, N);
     int64_t Delta = Constant ? N.getSExtValue() : AnyOffset;
+    // Functions and table entries denote exact entry points. Only object
+    // locations below can represent a displacement from their base.
+    if (Delta != 0 && (!P.Functions.empty() || !P.Tables.empty()))
+      P.merge(Pointers::unknown());
     for (Location &L : P.Locations) {
       if (L.second == AnyOffset || Delta == AnyOffset ||
           (Delta > 0 && L.second > INT64_MAX - Delta) ||

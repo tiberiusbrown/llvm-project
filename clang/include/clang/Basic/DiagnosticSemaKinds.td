@@ -21,6 +21,8 @@ def err_avm_termination_context : Error<
   "AVM termination context requires the raw entry function '_start'">;
 def err_avm_stack_dispatch : Error<
   "AVM stack dispatch requires a pointer to a void(void) function and a constant kind from 0 to 3">;
+def err_avm_sizeof_too_large : Error<
+  "sizeof result for %0 exceeds the maximum value representable by size_t (%1)">;
 def err_avm_variadic_builtin_arg : Error<
   "argument %0 to AVM variadic formatting builtin has unsupported type %1">;
 

@@ -21,3 +21,6 @@ ELF_RELOC(R_AVM_DEBUG24,    10)
 ELF_RELOC(R_AVM_PAGED_SRAM, 11)
 // Four-byte absolute instruction with a 16-bit address at offset two.
 ELF_RELOC(R_AVM_RELAX_DATA16, 12)
+// Linker-relaxable alignment padding and its optional nonzero fill value.
+ELF_RELOC(R_AVM_ALIGN,       13)
+ELF_RELOC(R_AVM_ALIGN_FILL,  14)

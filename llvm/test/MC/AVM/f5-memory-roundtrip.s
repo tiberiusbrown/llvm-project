@@ -7,6 +7,9 @@
 # RUN: llvm-readobj --relocations %t.orig.o | FileCheck %s --check-prefix=NORELOC
 
 # NORELOC: Relocations [
+# NORELOC-NEXT: Section {{.*}} .rela.text {
+# NORELOC-NEXT: 0x0 R_AVM_ALIGN - 0x182
+# NORELOC-NEXT: }
 # NORELOC-NEXT: ]
 
 ld8u r0, [c0]

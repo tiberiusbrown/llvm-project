@@ -12,10 +12,12 @@
 #include "SymbolTable.h"
 #include "Symbols.h"
 #include "Target.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/BinaryFormat/AVM.h"
 #include "llvm/BinaryFormat/ELF.h"
-#include "llvm/ADT/DenseMap.h"
+#include "llvm/Support/Alignment.h"
 #include "llvm/Support/Endian.h"
+#include <optional>
 
 using namespace llvm;
 using namespace llvm::ELF;
@@ -25,12 +27,95 @@ using namespace lld;
 using namespace lld::elf;
 
 namespace {
-static uint64_t findOriginalSymbolOffset(const RelaxAux &aux,
-                                         const Defined *d);
+enum AVMRelaxKind : uint8_t {
+  AVMRelaxNone,
+  AVMRelaxJmp,
+  AVMRelaxCall,
+  AVMRelaxCond,
+  AVMRelaxData,
+  AVMRelaxAlign,
+};
+
+struct AVMEdit {
+  uint64_t offset;
+  uint64_t originalSize;
+  uint64_t newOffset;
+  uint64_t newSize;
+  unsigned targetIndex;
+  AVMRelaxKind kind;
+  uint8_t nextSize = 0;
+  uint8_t previousSize = 0;
+  uint8_t widenedForms = 0;
+  uint8_t minimumSize = 0;
+  uint32_t alignment = 1;
+  uint32_t maxPadding = 0;
+  uint32_t fill = 0;
+  uint8_t fillSize = 1;
+
+  uint64_t end() const { return offset + originalSize; }
+  uint64_t newEnd() const { return newOffset + newSize; }
+
+  uint64_t paddingAt(uint64_t adjustedOffset) const {
+    const uint64_t padding = offsetToAlignment(adjustedOffset, Align(alignment));
+    return padding <= maxPadding ? padding : 0;
+  }
+};
+
+struct AVMSymbolAnchor {
+  Defined *sym;
+  uint64_t offset;
+  uint64_t size;
+};
+
+struct AVMRelaxation {
+  uint64_t originalSize;
+  SmallVector<AVMEdit, 0> edits;
+  SmallVector<unsigned, 0> alignIndices;
+  SmallVector<AVMSymbolAnchor, 0> anchors;
+
+  uint64_t translate(uint64_t offset, bool beforeInsertion = false) const;
+  uint64_t predictOffset(uint64_t offset, unsigned editIndex,
+                         uint64_t candidateSize) const;
+};
+
+// A run of consecutively laid-out input sections ends at a script command
+// that can assign the location counter or at the next output section.
+struct AVMInputLayout {
+  struct Placement {
+    unsigned run;
+    unsigned index;
+    unsigned pastAligned;
+  };
+
+  struct AlignedSection {
+    uint64_t previousEnd;
+    uint64_t address;
+    uint32_t alignment;
+  };
+
+  DenseMap<const InputSection *, Placement> placements;
+  SmallVector<AlignedSection, 0> aligned;
+
+  explicit AVMInputLayout(Ctx &ctx);
+  int64_t predictShift(const InputSection &source, const InputSection &target,
+                       int64_t sourceSizeChange) const;
+};
 
 class AVMTarget final : public TargetInfo {
-  mutable DenseMap<const InputSection *, SmallVector<std::pair<uint64_t, uint64_t>, 8>>
-      relaxedOffsets;
+  mutable DenseMap<InputSection *, AVMRelaxation> relaxations;
+  mutable DenseMap<const Defined *, uint64_t> originalSymbolOffsets;
+
+  void initRelaxation() const;
+  std::optional<uint64_t>
+  getOriginalTargetOffset(const Defined &sym, int64_t addend,
+                          const AVMRelaxation &state) const;
+  int64_t translateAddend(const Symbol &sym, int64_t addend,
+                          bool beforeInsertion) const;
+  uint8_t chooseForm(const InputSection &sec, const AVMRelaxation &state,
+                     unsigned index, const AVMInputLayout &layout) const;
+  void avoidRepeatedWidening(const InputSection &sec, AVMRelaxation &state,
+                             AVMEdit &edit) const;
+
 public:
   explicit AVMTarget(Ctx &Ctx) : TargetInfo(Ctx) {
     defaultMaxPageSize = 0x100;
@@ -46,18 +131,20 @@ public:
       }
       uint32_t flags =
           cast<ObjFile<ELF32LE>>(file)->getObj().getHeader().e_flags;
-      // Reject all older objects: their FF bytes have incompatible meanings.
-      if (flags != EF_AVM_ABI_V2)
+      // V2 uses incompatible C++ member pointers and record arguments.
+      if (flags != EF_AVM_ABI_V3)
         ErrAlways(ctx) << file << ": incompatible AVM ABI flags: 0x"
                        << utohexstr(flags);
     }
-    return EF_AVM_ABI_V2;
+    return EF_AVM_ABI_V3;
   }
 
   unsigned getRelocSize(RelType type) const override {
     switch (type) {
     case R_AVM_NONE:
     case R_AVM_RELAX:
+    case R_AVM_ALIGN:
+    case R_AVM_ALIGN_FILL:
       return 0;
     case R_AVM_PROG_HI8:
     case R_AVM_PCREL8:
@@ -81,35 +168,8 @@ public:
 
   bool relaxOnce(int pass) const override;
   void finalizeRelax(int passes) const override;
-  // Translate a debug reference to a defined symbol in a relaxed section. The
-  // original target is the symbol's original offset plus the addend, so bytes
-  // removed before the symbol and before the target are both accounted for.
-  // The symbol value is already relaxed, so the result is relative to it.
-  int64_t adjustRelocAddend(const Symbol &sym,
-                           int64_t addend) const override {
-    const auto *d = dyn_cast<Defined>(&sym);
-    if (!d || !d->section)
-      return addend;
-    const auto *sec = dyn_cast<InputSection>(d->section);
-    auto it = relaxedOffsets.find(sec);
-    if (it == relaxedOffsets.end())
-      return addend;
-    uint64_t originalSymbol = 0;
-    if (!d->isSection()) {
-      originalSymbol = findOriginalSymbolOffset(*sec->relaxAux, d);
-      if (originalSymbol == UINT64_MAX)
-        return addend;
-    }
-    const int64_t originalTarget = static_cast<int64_t>(originalSymbol) + addend;
-    if (originalTarget < 0)
-      return addend;
-    uint64_t removed = 0;
-    for (auto [oldEnd, totalRemoved] : it->second) {
-      if (oldEnd > static_cast<uint64_t>(originalTarget))
-        break;
-      removed = totalRemoved;
-    }
-    return originalTarget - removed - static_cast<int64_t>(d->value);
+  int64_t adjustRelocAddend(const Symbol &sym, int64_t addend) const override {
+    return translateAddend(sym, addend, /*beforeInsertion=*/false);
   }
   void adjustDebugFrameRange(const Symbol &sym, int64_t originalBegin,
                              uint8_t *range) const override {
@@ -118,8 +178,11 @@ public:
     uint32_t originalLength = uint32_t(range[0]) |
                               uint32_t(range[1]) << 8 |
                               uint32_t(range[2]) << 16;
+    if (originalLength == 0)
+      return;
     int64_t finalBegin = adjustRelocAddend(sym, originalBegin);
-    int64_t finalEnd = adjustRelocAddend(sym, originalBegin + originalLength);
+    int64_t finalEnd = translateAddend(sym, originalBegin + originalLength,
+                                      /*beforeInsertion=*/true);
     if (finalEnd < finalBegin || finalEnd - finalBegin > 0xffffff) {
       Err(ctx) << "invalid AVM .debug_frame range after relaxation";
       return;
@@ -168,6 +231,8 @@ public:
     case R_AVM_NONE:
       return R_NONE;
     case R_AVM_RELAX:
+    case R_AVM_ALIGN:
+    case R_AVM_ALIGN_FILL:
       // Keep marker relocations in InputSection::relocations so the
       // relaxation pass can validate and consume them.
       return R_RELAX_HINT;
@@ -185,6 +250,7 @@ public:
       return R_ABS;
     case R_AVM_PCREL8:
     case R_AVM_PCREL16:
+      checkAddressSpace(Type, S);
       return R_PC;
     default:
       Err(ctx) << "unknown AVM relocation (" << Type << ')';
@@ -197,6 +263,8 @@ public:
     switch (Rel.type) {
     case R_AVM_NONE:
     case R_AVM_RELAX:
+    case R_AVM_ALIGN:
+    case R_AVM_ALIGN_FILL:
       return;
     case R_AVM_RELAX_DATA16:
       Loc += 2;
@@ -256,14 +324,6 @@ public:
       llvm_unreachable("unknown AVM relocation");
     }
   }
-};
-
-enum AVMRelaxKind : uint8_t {
-  AVMRelaxNone,
-  AVMRelaxJmp,
-  AVMRelaxCall,
-  AVMRelaxCond,
-  AVMRelaxData,
 };
 
 static bool isRelaxCandidate(const Relocation &rel) {
@@ -335,75 +395,178 @@ static uint8_t directCondition16(uint8_t inverse) {
   }
 }
 
-static uint64_t findOriginalSymbolOffset(const RelaxAux &aux,
-                                         const Defined *d) {
-  for (const SymbolAnchor &a : aux.anchors)
-    if (a.d == d && !a.end)
-      return a.offset;
-  return UINT64_MAX;
+uint64_t AVMRelaxation::translate(uint64_t offset, bool beforeInsertion) const {
+  // An end-of-symbol anchor at a zero-length alignment stays before inserted
+  // padding. An instruction, relocation, or label at that offset follows it.
+  if (beforeInsertion) {
+    auto it = llvm::lower_bound(edits, offset, [](const AVMEdit &edit, uint64_t p) {
+      return edit.offset < p;
+    });
+    if (it != edits.end() && it->offset == offset && it->originalSize == 0)
+      return it->newOffset;
+  }
+  auto it = llvm::upper_bound(edits, offset, [](uint64_t p, const AVMEdit &edit) {
+    return p < edit.offset;
+  });
+  if (it == edits.begin())
+    return offset;
+
+  const AVMEdit &edit = *std::prev(it);
+  if (offset < edit.end())
+    return edit.newOffset + std::min(offset - edit.offset, edit.newSize);
+  return edit.newEnd() + offset - edit.end();
 }
 
-static void initAVMRelaxation(Ctx &ctx) {
-  SmallVector<InputSection *, 0> storage;
+uint64_t AVMRelaxation::predictOffset(uint64_t offset, unsigned editIndex,
+                                      uint64_t candidateSize) const {
+  const AVMEdit &site = edits[editIndex];
+  if (offset < site.offset || candidateSize == site.newSize)
+    return translate(offset);
+  if (offset < site.end())
+    return site.newOffset + std::min(offset - site.offset, candidateSize);
+
+  // A change in size shifts later offsets unless alignment absorbs some or
+  // all of it. Only alignments between the branch and its target can affect
+  // the difference.
+  int64_t shift = static_cast<int64_t>(candidateSize) - site.newSize;
+  for (auto it = llvm::upper_bound(alignIndices, editIndex);
+       shift && it != alignIndices.end(); ++it) {
+    const AVMEdit &align = edits[*it];
+    if (align.offset > offset)
+      break;
+    const uint64_t start = align.newOffset + shift;
+    const uint64_t padding = align.paddingAt(start);
+    if (offset < align.end())
+      return start + std::min(offset - align.offset, padding);
+    shift += static_cast<int64_t>(padding) - align.newSize;
+  }
+  return translate(offset) + shift;
+}
+
+AVMInputLayout::AVMInputLayout(Ctx &ctx) {
+  unsigned run = 0;
+  unsigned index = 0;
   for (OutputSection *osec : ctx.outputSections) {
-    for (InputSection *sec : getInputSections(*osec, storage)) {
-      if (!llvm::any_of(sec->relocs(), isRelaxCandidate))
+    ++run;
+    uint64_t previousEnd = 0;
+    for (SectionCommand *cmd : osec->commands) {
+      auto *isd = dyn_cast<InputSectionDescription>(cmd);
+      if (!isd) {
+        ++run;
+        previousEnd = 0;
         continue;
-      sec->relaxAux = make<RelaxAux>();
-      const size_t n = sec->relocs().size();
-      sec->relaxAux->relocDeltas = std::make_unique<uint32_t[]>(n);
-      sec->relaxAux->relocTypes = std::make_unique<RelType[]>(n);
-      sec->relaxAux->relocPairs.assign(n, UINT32_MAX);
-      sec->relaxAux->relocStates.assign(n, 0);
+      }
+      for (InputSection *sec : isd->sections) {
+        if (isa<PotentialSpillSection>(sec))
+          continue;
+        const uint64_t address = sec->getVA();
+        if (previousEnd && sec->addralign > 1)
+          aligned.push_back({previousEnd, address, sec->addralign});
+        placements.try_emplace(
+            sec, Placement{run, index++, unsigned(aligned.size())});
+        previousEnd = address + sec->getSize();
+      }
     }
   }
-
-  auto addAnchor = [](Defined *d) {
-    if (auto *sec = dyn_cast_or_null<InputSection>(d->section))
-      if (sec->relaxAux) {
-        sec->relaxAux->anchors.push_back({d->value, d, false});
-        sec->relaxAux->anchors.push_back({d->value + d->size, d, true});
-      }
-  };
-  for (InputFile *file : ctx.objectFiles)
-    for (Symbol *sym : file->getSymbols())
-      if (auto *d = dyn_cast<Defined>(sym))
-        if (d->file == file || d->scriptDefined)
-          addAnchor(d);
-
-  for (OutputSection *osec : ctx.outputSections)
-    for (InputSection *sec : getInputSections(*osec, storage))
-      if (sec->relaxAux)
-        llvm::sort(sec->relaxAux->anchors,
-                   [](const SymbolAnchor &a, const SymbolAnchor &b) {
-                     return std::make_pair(a.offset, a.end) <
-                            std::make_pair(b.offset, b.end);
-                   });
 }
 
-static bool validateAVMRelaxation(Ctx &ctx, InputSection &sec) {
-  RelaxAux &aux = *sec.relaxAux;
-  // The relocation scan omits references to undefined symbols after reporting
-  // them. A missing R_AVM_FAR24 in this case does not mean the input pair is
-  // malformed, and the section cannot be relaxed without its target anyway.
+int64_t AVMInputLayout::predictShift(const InputSection &source,
+                                     const InputSection &target,
+                                     int64_t sourceSizeChange) const {
+  if (!sourceSizeChange)
+    return 0;
+  auto src = placements.find(&source);
+  auto dst = placements.find(&target);
+  if (src == placements.end() || dst == placements.end())
+    return 0;
+  const auto [srcRun, srcIndex, srcAligned] = src->second;
+  const auto [dstRun, dstIndex, dstAligned] = dst->second;
+  if (srcRun != dstRun || srcIndex >= dstIndex)
+    return 0;
+
+  int64_t shift = sourceSizeChange;
+  for (unsigned i = srcAligned; shift && i != dstAligned; ++i) {
+    const auto &[previousEnd, address, alignment] = aligned[i];
+    const uint64_t newAddress = alignToPowerOf2(previousEnd + shift, alignment);
+    shift = static_cast<int64_t>(newAddress) - address;
+  }
+  return shift;
+}
+
+static std::optional<AVMRelaxation> collectAVMEdits(Ctx &ctx,
+                                                    InputSection &sec) {
+  ArrayRef<Relocation> relocs = sec.relocs();
+  if (!llvm::any_of(relocs, isRelaxCandidate))
+    return std::nullopt;
+
+  // The scanner omits references to undefined symbols after reporting them.
+  // A missing R_AVM_FAR24 in that case is already diagnosed.
   if (llvm::any_of(ctx.undefErrs, [&](const UndefinedDiag &undef) {
         return !undef.isWarning && llvm::any_of(undef.locs, [&](const auto &loc) {
                  return loc.sec == &sec;
                });
-      })) {
-    aux.relaxInvalid = true;
-    return false;
-  }
-  MutableArrayRef<Relocation> relocs = sec.relocs();
+      }))
+    return std::nullopt;
+
   ArrayRef<uint8_t> content = sec.content();
-  SmallVector<std::pair<uint64_t, uint64_t>, 0> ranges;
+  AVMRelaxation state;
+  state.originalSize = content.size();
+  DenseMap<Symbol *, const Relocation *> fills;
   bool valid = true;
+  for (const Relocation &r : relocs) {
+    if (r.type == R_AVM_ALIGN_FILL && !fills.try_emplace(r.sym, &r).second) {
+      Err(ctx) << sec.getLocation(r.offset)
+               << ": duplicate R_AVM_ALIGN_FILL relocation";
+      valid = false;
+    }
+  }
+
   for (auto [i, marker] : llvm::enumerate(relocs)) {
+    const auto offset = marker.offset;
+    if (marker.type == R_AVM_ALIGN) {
+      const Defined *end = dyn_cast<Defined>(marker.sym);
+      // Symbol zero is used for an input section entry. It records a
+      // zero-length alignment boundary if a partial link merges the section.
+      const bool sectionEntry = marker.sym->getName().empty();
+      if (offset > content.size() ||
+          (!sectionEntry && (!end || end->section != &sec || !end->isLocal() ||
+                             end->isSection() || end->value < offset ||
+                             end->value > content.size()))) {
+        Err(ctx) << sec.getLocation(offset)
+                 << ": invalid R_AVM_ALIGN padding end symbol";
+        valid = false;
+        continue;
+      }
+      const uint64_t size = sectionEntry ? 0 : end->value - offset;
+      AVMEdit edit{offset, size, offset, size, unsigned(i), AVMRelaxAlign};
+      const uint32_t encoding = marker.addend;
+      edit.alignment = 1u << (encoding & 31);
+      edit.fillSize = 1u << ((encoding >> 5) & 3);
+      edit.maxPadding = encoding >> 7;
+      auto fill = fills.find(marker.sym);
+      if (fill != fills.end()) {
+        if (sectionEntry || fill->second->offset != offset) {
+          Err(ctx) << sec.getLocation(offset)
+                   << ": R_AVM_ALIGN_FILL is at the wrong padding offset";
+          valid = false;
+        }
+        edit.fill = fill->second->addend;
+        fills.erase(fill);
+      }
+      if (edit.alignment < 2 || edit.fillSize > 4 ||
+          edit.paddingAt(offset) != size) {
+        Err(ctx) << sec.getLocation(offset) << ": invalid R_AVM_ALIGN padding";
+        valid = false;
+      }
+      state.edits.push_back(edit);
+      continue;
+    }
+
     if (!isRelaxCandidate(marker))
       continue;
     if (marker.type == R_AVM_RELAX &&
         (!marker.sym->getName().empty() || marker.addend != 0)) {
-      Err(ctx) << sec.getLocation(marker.offset)
+      Err(ctx) << sec.getLocation(offset)
                << ": R_AVM_RELAX must use symbol zero and addend zero";
       valid = false;
       continue;
@@ -411,359 +574,350 @@ static bool validateAVMRelaxation(Ctx &ctx, InputSection &sec) {
     uint64_t size = 0;
     AVMRelaxKind kind = getRelaxKind(content, marker, size);
     if (kind == AVMRelaxNone) {
-      Err(ctx) << sec.getLocation(marker.offset)
-               << ": " << marker.type
+      Err(ctx) << sec.getLocation(offset) << ": " << marker.type
                << " is not attached to a supported AVM sequence";
       valid = false;
       continue;
     }
-    if (marker.offset + size > content.size()) {
-      Err(ctx) << sec.getLocation(marker.offset)
+    if (offset + size > content.size()) {
+      Err(ctx) << sec.getLocation(offset)
                << ": truncated AVM relaxation sequence";
       valid = false;
       continue;
     }
-    ranges.push_back({marker.offset, marker.offset + size});
+    AVMEdit edit{offset, size, offset, size, unsigned(i), kind};
     if (kind == AVMRelaxData) {
-      aux.relocPairs[i] = i;
+      state.edits.push_back(edit);
       continue;
     }
-    const uint64_t farOffset = marker.offset + (kind == AVMRelaxCond ? 3 : 1);
-    if (kind == AVMRelaxCond && (content[marker.offset + 1] != 4 ||
-                                 content[marker.offset + 2] != 0xe2)) {
-      Err(ctx) << sec.getLocation(marker.offset)
+
+    const uint64_t farOffset = offset + (kind == AVMRelaxCond ? 3 : 1);
+    if (kind == AVMRelaxCond &&
+        (content[offset + 1] != 4 || content[offset + 2] != 0xe2)) {
+      Err(ctx) << sec.getLocation(offset)
                << ": malformed conditional AVM relaxation sequence";
       valid = false;
       continue;
     }
     unsigned farCount = 0;
-    uint32_t farIndex = UINT32_MAX;
-    auto first = llvm::lower_bound(relocs, marker.offset,
-                                  [](const Relocation &r, uint64_t offset) {
-                                    return r.offset < offset;
+    auto first = llvm::lower_bound(relocs, offset,
+                                  [](const Relocation &r, uint64_t p) {
+                                    return r.offset < p;
                                   });
-    for (auto it = first;
-         it != relocs.end() && it->offset < marker.offset + size; ++it) {
-      const Relocation &r = *it;
-      if (r.type != R_AVM_FAR24)
+    for (auto it = first; it != relocs.end() && it->offset < offset + size;
+         ++it) {
+      if (it->type != R_AVM_FAR24)
         continue;
-      if (r.offset != farOffset) {
-        Err(ctx) << sec.getLocation(r.offset)
+      if (it->offset != farOffset) {
+        Err(ctx) << sec.getLocation(it->offset)
                  << ": R_AVM_FAR24 is at the wrong AVM relaxation field";
         valid = false;
+        continue;
       }
-      if (r.offset == farOffset) {
-        ++farCount;
-        farIndex = it - relocs.begin();
-      }
+      ++farCount;
+      edit.targetIndex = it - relocs.begin();
     }
     if (farCount != 1) {
-      Err(ctx) << sec.getLocation(marker.offset)
+      Err(ctx) << sec.getLocation(offset)
                << ": R_AVM_RELAX is not paired with exactly one R_AVM_FAR24";
       valid = false;
       continue;
     }
-    aux.relocPairs[i] = farIndex;
+    state.edits.push_back(edit);
   }
-  llvm::sort(ranges);
-  for (size_t i = 1; i < ranges.size(); ++i)
-    if (ranges[i].first < ranges[i - 1].second) {
-      Err(ctx) << sec.getLocation(ranges[i].first)
+  for (const auto &entry : fills) {
+    Err(ctx) << sec.getLocation(entry.second->offset)
+             << ": R_AVM_ALIGN_FILL is missing its R_AVM_ALIGN relocation";
+    valid = false;
+  }
+
+  // Zero-length alignment directives precede the bytes at the same offset.
+  // Keep their relative order when multiple directives use the same offset.
+  llvm::stable_sort(state.edits, [](const AVMEdit &a, const AVMEdit &b) {
+    return std::tie(a.offset, a.originalSize) <
+           std::tie(b.offset, b.originalSize);
+  });
+  uint64_t previousEnd = 0;
+  for (auto [i, edit] : llvm::enumerate(state.edits)) {
+    if (edit.offset < previousEnd) {
+      Err(ctx) << sec.getLocation(edit.offset)
                << ": overlapping AVM relaxation sequences";
       valid = false;
     }
-  aux.relaxInvalid = !valid;
-  return valid;
+    if (edit.kind == AVMRelaxAlign)
+      state.alignIndices.push_back(i);
+    previousEnd = std::max(previousEnd, edit.end());
+  }
+  if (!valid)
+    return std::nullopt;
+  return state;
 }
 
-static uint8_t chooseAVMForm(Ctx &ctx, const InputSection &sec,
-                             const RelaxAux &aux, const Relocation &marker,
-                             const Relocation &far,
-                             MutableArrayRef<Relocation> relocs,
-                             AVMRelaxKind kind, uint64_t currentSize,
-                             uint64_t p) {
-  uint64_t target = far.sym->getVA(ctx, far.addend);
-  if (kind == AVMRelaxData)
-    return llvm::AVM::isPagedSRAMAddress(target) ? 3 : 4;
-  const Defined *d = dyn_cast<Defined>(far.sym);
-  const uint64_t original = d ? findOriginalSymbolOffset(aux, d) : UINT64_MAX;
+void AVMTarget::initRelaxation() const {
+  SmallVector<InputSection *, 0> storage;
+  for (OutputSection *osec : ctx.outputSections)
+    for (InputSection *sec : getInputSections(*osec, storage))
+      if (auto state = collectAVMEdits(ctx, *sec))
+        relaxations.try_emplace(sec, std::move(*state));
+  if (relaxations.empty())
+    return;
 
-  auto adjustedTarget = [&](uint64_t finalSize) {
-    if (!d || d->section != &sec || original == UINT64_MAX)
-      return target;
-
-    const int64_t targetOffset = static_cast<int64_t>(original) + far.addend;
-    if (targetOffset < 0)
-      return target;
-
-    uint64_t removed = 0;
-    for (auto [i, r] : llvm::enumerate(relocs)) {
-      if (!isRelaxCandidate(r) ||
-          r.offset >= static_cast<uint64_t>(targetOffset))
+  for (InputFile *file : ctx.objectFiles) {
+    for (Symbol *sym : file->getSymbols()) {
+      auto *d = dyn_cast<Defined>(sym);
+      if (!d || d->file != file || d->scriptDefined || d->isSection())
         continue;
-      uint64_t size = 0;
-      getRelaxKind(sec.content(), r, size);
-      uint64_t state = aux.relocStates[i] ? aux.relocStates[i] : size;
-      if (r.offset == marker.offset)
-        state = finalSize;
-      removed += size - state;
+      auto it = relaxations.find(dyn_cast_or_null<InputSection>(d->section));
+      if (it != relaxations.end() &&
+          originalSymbolOffsets.try_emplace(d, d->value).second)
+        it->second.anchors.push_back({d, d->value, d->size});
     }
-    return sec.getVA() + targetOffset - removed;
-  };
-  auto fits8 = [&](uint64_t finalSize) {
-    return isInt<8>(static_cast<int64_t>(adjustedTarget(finalSize)) -
-                    static_cast<int64_t>(p + 2));
-  };
-  auto fits16 = [&](uint64_t finalSize) {
-    const uint64_t next = p + 3;
-    return isInt<16>(static_cast<int64_t>(adjustedTarget(finalSize)) -
-                     static_cast<int64_t>(next));
-  };
-  switch (kind) {
-  case AVMRelaxJmp:
-  case AVMRelaxCall:
-    if (fits8(2))
-      return 2;
-    if (fits16(3))
-      return 3;
-    return 4;
-  case AVMRelaxCond:
-    if (fits8(2))
-      return 2;
-    if (fits16(3))
-      return 3;
-    return 6;
-  default:
-    llvm_unreachable("invalid AVM relaxation kind");
   }
 }
 
+std::optional<uint64_t> AVMTarget::getOriginalTargetOffset(
+    const Defined &sym, int64_t addend, const AVMRelaxation &state) const {
+  uint64_t original = sym.value;
+  if (!sym.isSection()) {
+    auto it = originalSymbolOffsets.find(&sym);
+    if (it == originalSymbolOffsets.end())
+      return std::nullopt;
+    original = it->second;
+  }
+  // An addend outside the section can be an arithmetic bias relative to the
+  // symbol. Only addresses in the original section have an offset mapping.
+  const uint64_t offset = original + addend;
+  if (offset > state.originalSize)
+    return std::nullopt;
+  return offset;
+}
+
+int64_t AVMTarget::translateAddend(const Symbol &sym, int64_t addend,
+                                  bool beforeInsertion) const {
+  const auto *d = dyn_cast<Defined>(&sym);
+  if (!d || (!addend && !d->isSection()))
+    return addend;
+  auto it = relaxations.find(dyn_cast_or_null<InputSection>(d->section));
+  if (it == relaxations.end())
+    return addend;
+  if (auto offset = getOriginalTargetOffset(*d, addend, it->second))
+    return static_cast<int64_t>(it->second.translate(*offset, beforeInsertion)) -
+           static_cast<int64_t>(d->value);
+  return addend;
+}
+
+uint8_t AVMTarget::chooseForm(const InputSection &sec,
+                              const AVMRelaxation &state, unsigned index,
+                              const AVMInputLayout &layout) const {
+  const AVMEdit &edit = state.edits[index];
+  const Relocation &target = sec.relocs()[edit.targetIndex];
+  const uint64_t address = sec.getVA() + edit.newOffset;
+  const auto *d = dyn_cast<Defined>(target.sym);
+  auto *targetSec = d ? dyn_cast_or_null<InputSection>(d->section) : nullptr;
+  auto stateIt = relaxations.find(targetSec);
+  std::optional<uint64_t> targetOffset;
+  if (stateIt != relaxations.end())
+    targetOffset = getOriginalTargetOffset(*d, target.addend, stateIt->second);
+  const uint64_t targetVA =
+      targetOffset ? targetSec->getVA(stateIt->second.translate(*targetOffset))
+                   : target.sym->getVA(ctx, target.addend);
+  if (edit.kind == AVMRelaxData)
+    return edit.minimumSize <= 3 && llvm::AVM::isPagedSRAMAddress(targetVA) ? 3
+                                                                        : 4;
+
+  auto displacement = [&](uint64_t size) {
+    uint64_t dest = targetVA;
+    if (targetSec == &sec && targetOffset) {
+      dest = sec.getVA(state.predictOffset(*targetOffset, index, size));
+    } else if (targetSec && targetSec != &sec && size != edit.newSize) {
+      const uint64_t end = state.predictOffset(state.originalSize, index, size);
+      dest += layout.predictShift(sec, *targetSec,
+                                  static_cast<int64_t>(end) -
+                                      static_cast<int64_t>(sec.getSize()));
+    }
+    return static_cast<int64_t>(dest) - static_cast<int64_t>(address + size);
+  };
+  if (edit.minimumSize <= 2 && isInt<8>(displacement(2)))
+    return 2;
+  if (edit.minimumSize <= 3 && isInt<16>(displacement(3)))
+    return 3;
+  return edit.originalSize;
+}
+
+void AVMTarget::avoidRepeatedWidening(const InputSection &sec,
+                                     AVMRelaxation &state, AVMEdit &edit) const {
+  if (edit.nextSize <= edit.newSize || edit.newSize < edit.minimumSize)
+    return;
+  const uint8_t form = 1u << edit.newSize;
+  const bool repeated = edit.widenedForms & form;
+  edit.widenedForms |= form;
+  if (!repeated)
+    return;
+
+  // Changes in padding can make one branch's contraction repeatedly force
+  // another branch to grow. When restoring a contraction from the previous
+  // layout makes the displacement fit again, retain the larger form at that
+  // site so the affected branch can stay short.
+  const Relocation &r = sec.relocs()[edit.targetIndex];
+  const Defined *target = dyn_cast<Defined>(r.sym);
+  if (edit.kind != AVMRelaxData && target && target->section == &sec) {
+    if (auto offset = getOriginalTargetOffset(*target, r.addend, state)) {
+      for (auto [i, other] : llvm::enumerate(state.edits)) {
+        if (other.kind == AVMRelaxAlign || other.previousSize <= other.newSize ||
+            other.previousSize <= other.minimumSize)
+          continue;
+        const uint64_t from =
+            state.predictOffset(edit.offset, i, other.previousSize) + edit.newSize;
+        const uint64_t to = state.predictOffset(*offset, i, other.previousSize);
+        const int64_t disp = static_cast<int64_t>(to) - static_cast<int64_t>(from);
+        if (isIntN(edit.newSize == 2 ? 8 : 16, disp)) {
+          other.minimumSize = other.previousSize;
+          other.nextSize = std::max(other.nextSize, other.minimumSize);
+          return;
+        }
+      }
+    }
+  }
+
+  // No single contraction in this section explains the invalidation. Exclude
+  // the repeatedly invalid form from future passes while still testing any
+  // intermediate encoding.
+  edit.minimumSize = edit.newSize + 1;
+}
+
 bool AVMTarget::relaxOnce(int pass) const {
-  // LLD normally copies raw input relocations for --emit-relocs. Preserve the
-  // maximal form in that mode rather than emit stale relocations for a
-  // shortened instruction.
+  // --emit-relocs copies input relocations, so leave the original layout in
+  // place. Relocatable links likewise keep the original sequences and padding.
   if (!ctx.arg.relax || ctx.arg.emitRelocs)
     return false;
   if (pass == 0)
-    initAVMRelaxation(ctx);
+    initRelaxation();
+  if (relaxations.empty())
+    return false;
 
-  SmallVector<InputSection *, 0> storage;
+  const AVMInputLayout layout(ctx);
+  for (auto &[sec, state] : relaxations)
+    for (auto [i, edit] : llvm::enumerate(state.edits))
+      if (edit.kind != AVMRelaxAlign)
+        edit.nextSize = chooseForm(*sec, state, i, layout);
+
   bool changed = false;
-  for (OutputSection *osec : ctx.outputSections) {
-    for (InputSection *sec : getInputSections(*osec, storage)) {
-      if (!sec->relaxAux)
-        continue;
-      if (pass == 0 && !validateAVMRelaxation(ctx, *sec))
-        continue;
-      RelaxAux &aux = *sec->relaxAux;
-      if (aux.relaxInvalid)
-        continue;
-      MutableArrayRef<Relocation> relocs = sec->relocs();
-      ArrayRef<SymbolAnchor> anchors = aux.anchors;
-      uint64_t delta = 0;
-      for (auto [i, marker] : llvm::enumerate(relocs)) {
-        for (; !anchors.empty() && anchors.front().offset <= marker.offset;
-             anchors = anchors.drop_front()) {
-          const SymbolAnchor &a = anchors.front();
-          if (a.end)
-            a.d->size = a.offset - delta - a.d->value;
-          else
-            a.d->value = a.offset - delta;
-        }
-        uint32_t &cur = aux.relocDeltas[i];
-        if (aux.relocPairs[i] == UINT32_MAX) {
-          if (cur != delta) {
-            cur = delta;
-            changed = true;
-          }
-          continue;
-        }
-        uint64_t initialSize = 0;
-        AVMRelaxKind kind =
-            getRelaxKind(sec->content(), marker, initialSize);
-        const Relocation &far = relocs[aux.relocPairs[i]];
-        const uint8_t selected = chooseAVMForm(
-            ctx, *sec, aux, marker, far, relocs, kind, initialSize,
-            sec->getVA() + marker.offset - delta);
-        // A linker-script alignment change can make a formerly valid compact
-        // form overflow. Re-evaluate from the current layout instead of
-        // permanently committing to a shorter encoding.
-        const uint8_t finalSize = selected;
-        aux.relocStates[i] = finalSize;
-        delta += initialSize - finalSize;
-        if (cur != delta) {
-          cur = delta;
-          changed = true;
-        }
-      }
-      for (const SymbolAnchor &a : anchors) {
-        if (a.end)
-          a.d->size = a.offset - delta - a.d->value;
-        else
-          a.d->value = a.offset - delta;
-      }
-      sec->bytesDropped = delta;
+  for (auto &[sec, state] : relaxations) {
+    for (AVMEdit &edit : state.edits)
+      if (edit.kind != AVMRelaxAlign)
+        avoidRepeatedWidening(*sec, state, edit);
+    uint64_t removed = 0;
+    for (AVMEdit &edit : state.edits) {
+      const uint64_t newOffset = edit.offset - removed;
+      const uint64_t newSize = edit.kind == AVMRelaxAlign
+                                   ? edit.paddingAt(newOffset)
+                                   : edit.nextSize;
+      changed |= edit.newOffset != newOffset || edit.newSize != newSize;
+      if (edit.kind != AVMRelaxAlign)
+        edit.previousSize = edit.newSize;
+      edit.newOffset = newOffset;
+      edit.newSize = newSize;
+      removed += edit.originalSize - newSize;
+    }
+    sec->bytesDropped = removed;
+    for (const AVMSymbolAnchor &anchor : state.anchors) {
+      anchor.sym->value = state.translate(anchor.offset);
+      if (anchor.size)
+        anchor.sym->size = state.translate(anchor.offset + anchor.size,
+                                           /*beforeInsertion=*/true) -
+                           anchor.sym->value;
     }
   }
   return changed;
 }
 
+static void rewriteInstruction(uint8_t *out, const uint8_t *in,
+                               const AVMEdit &edit) {
+  if (edit.newSize == edit.originalSize) {
+    memcpy(out, in, edit.originalSize);
+    return;
+  }
+  std::fill_n(out, edit.newSize, 0);
+  switch (edit.kind) {
+  case AVMRelaxData: {
+    const uint8_t secondary = in[1];
+    out[0] = 0xf0;
+    out[1] = llvm::AVM::pagedSRAMSecondary((secondary - 0x40) >> 3,
+                                           secondary & 7, 0x0100);
+    break;
+  }
+  case AVMRelaxJmp:
+    out[0] = edit.newSize == 2 ? 0xd4 : 0xe0;
+    break;
+  case AVMRelaxCall:
+    out[0] = edit.newSize == 2 ? 0xd5 : 0xe1;
+    break;
+  case AVMRelaxCond:
+    out[0] = edit.newSize == 2 ? directCondition(in[0])
+                              : directCondition16(in[0]);
+    break;
+  default:
+    llvm_unreachable("invalid AVM relaxation kind");
+  }
+}
+
 void AVMTarget::finalizeRelax(int) const {
-  if (!ctx.arg.relax)
+  for (auto &[sec, state] : relaxations) {
+    const ArrayRef<uint8_t> old = sec->content();
+    const uint64_t newSize = sec->getSize();
+    auto *out = ctx.bAlloc.Allocate<uint8_t>(newSize);
+    uint64_t originalOffset = 0;
+    uint64_t newOffset = 0;
+    MutableArrayRef<Relocation> relocs = sec->relocs();
+    for (Relocation &r : relocs)
+      r.offset = state.translate(r.offset);
+    for (const AVMEdit &edit : state.edits) {
+      memcpy(out + newOffset, old.data() + originalOffset,
+             edit.offset - originalOffset);
+      uint8_t *p = out + edit.newOffset;
+      if (edit.kind == AVMRelaxAlign) {
+        if (edit.fill == 0) {
+          memset(p, 0, edit.newSize);
+        } else {
+          for (uint64_t i = 0; i != edit.newSize; ++i)
+            p[i] = edit.fill >> (8 * (i % edit.fillSize));
+        }
+      } else {
+        rewriteInstruction(p, old.data() + edit.offset, edit);
+        Relocation &r = relocs[edit.targetIndex];
+        if (edit.kind == AVMRelaxData) {
+          if (edit.newSize == 3) {
+            r.type = R_AVM_PAGED_SRAM;
+            r.offset = edit.newOffset + 1;
+          }
+        } else if (edit.newSize != edit.originalSize) {
+          r.type = edit.newSize == 2 ? R_AVM_PCREL8 : R_AVM_PCREL16;
+          r.expr = R_PC;
+          r.offset = edit.newOffset + 1;
+        }
+      }
+      originalOffset = edit.end();
+      newOffset = edit.newEnd();
+    }
+    memcpy(out + newOffset, old.data() + originalOffset,
+           old.size() - originalOffset);
+    sec->content_ = out;
+    sec->size = newSize;
+    sec->bytesDropped = 0;
+  }
+
+  // Use the target section's stabilized map, even when the relocation is in
+  // a different input section. Non-allocated sections are relocated directly
+  // from the ELF records and use the same map in relocateNonAlloc.
+  if (relaxations.empty())
     return;
   SmallVector<InputSection *, 0> storage;
-  for (OutputSection *osec : ctx.outputSections) {
-    for (InputSection *sec : getInputSections(*osec, storage)) {
-      if (!sec->relaxAux)
-        continue;
-      RelaxAux &aux = *sec->relaxAux;
-      if (aux.relaxInvalid)
-        continue;
-      MutableArrayRef<Relocation> relocs = sec->relocs();
-      ArrayRef<uint8_t> old = sec->content();
-      if (relocs.empty())
-        continue;
-      auto &offsets = relaxedOffsets[sec];
-      uint64_t removed = 0;
-      for (auto [i, marker] : llvm::enumerate(relocs)) {
-        if (!aux.relocStates[i])
-          continue;
-        uint64_t originalSize = 0;
-        getRelaxKind(old, marker, originalSize);
-        removed += originalSize - aux.relocStates[i];
-        offsets.push_back({marker.offset + originalSize, removed});
-      }
-      uint64_t total = aux.relocDeltas[relocs.size() - 1];
-      uint8_t *out = ctx.bAlloc.Allocate<uint8_t>(old.size() - total);
-      uint8_t *p = out;
-      uint64_t offset = 0;
-      for (auto [i, marker] : llvm::enumerate(relocs)) {
-        if (!aux.relocStates[i])
-          continue;
-        uint64_t initialSize = 0;
-        AVMRelaxKind kind = getRelaxKind(old, marker, initialSize);
-        memcpy(p, old.data() + offset, marker.offset - offset);
-        p += marker.offset - offset;
-        const uint8_t finalSize = aux.relocStates[i];
-        switch (kind) {
-        case AVMRelaxData:
-          if (finalSize == 3) {
-            const uint8_t secondary = old[marker.offset + 1];
-            p[0] = 0xf0;
-            p[1] = llvm::AVM::pagedSRAMSecondary((secondary - 0x40) >> 3,
-                                                secondary & 7, 0x0100);
-            p[2] = 0;
-          } else {
-            memcpy(p, old.data() + marker.offset, 4);
-          }
-          break;
-        case AVMRelaxJmp:
-          if (finalSize == 2) {
-            p[0] = 0xd4;
-            p[1] = 0;
-          } else if (finalSize == 3) {
-            p[0] = 0xe0;
-            p[1] = p[2] = 0;
-          } else {
-            p[0] = 0xe2;
-            p[1] = p[2] = p[3] = 0;
-          }
-          break;
-        case AVMRelaxCall:
-          if (finalSize == 2) {
-            p[0] = 0xd5;
-            p[1] = 0;
-          } else if (finalSize == 3) {
-            p[0] = 0xe1;
-            p[1] = p[2] = 0;
-          } else {
-            p[0] = 0xe3;
-            p[1] = p[2] = p[3] = 0;
-          }
-          break;
-        case AVMRelaxCond:
-          if (finalSize == 2) {
-            p[0] = directCondition(old[marker.offset]);
-            p[1] = 0;
-          } else if (finalSize == 3) {
-            p[0] = directCondition16(old[marker.offset]);
-            p[1] = p[2] = 0;
-          } else {
-            memcpy(p, old.data() + marker.offset, 6);
-          }
-          break;
-        default:
-          llvm_unreachable("invalid AVM relaxation kind");
-        }
-        p += finalSize;
-        offset = marker.offset + initialSize;
-        if (kind == AVMRelaxData) {
-          aux.relocTypes[i] =
-              finalSize == 3 ? R_AVM_PAGED_SRAM : R_AVM_RELAX_DATA16;
-          continue;
-        }
-        const uint32_t farIndex = aux.relocPairs[i];
-        aux.relocTypes[i] = R_AVM_NONE;
-        aux.relocTypes[farIndex] =
-            finalSize == initialSize
-                ? R_AVM_FAR24
-                : (finalSize == 2 ? R_AVM_PCREL8 : R_AVM_PCREL16);
-        relocs[farIndex].expr = finalSize == initialSize ? R_ABS : R_PC;
-      }
-      memcpy(p, old.data() + offset, old.size() - offset);
-      sec->content_ = out;
-      sec->size = old.size() - total;
-      sec->bytesDropped = 0;
-
-      auto removedBefore = [&](uint64_t targetOffset) {
-        uint64_t removed = 0;
-        for (auto [i, marker] : llvm::enumerate(relocs)) {
-          if (!aux.relocStates[i] || marker.offset >= targetOffset)
-            continue;
-          uint64_t initialSize = 0;
-          getRelaxKind(old, marker, initialSize);
-          removed += initialSize - aux.relocStates[i];
-        }
-        return removed;
-      };
-      for (Relocation &r : relocs) {
-        const Defined *d = dyn_cast<Defined>(r.sym);
-        if (!d || !d->isSection() || d->section != sec)
-          continue;
-        const int64_t targetOffset = static_cast<int64_t>(d->value) + r.addend;
-        if (targetOffset >= 0)
-          r.addend -= removedBefore(targetOffset);
-      }
-
-      SmallVector<uint8_t, 0> fieldOffsets(relocs.size(), 0);
-      for (auto [i, marker] : llvm::enumerate(relocs)) {
-        if (!aux.relocStates[i])
-          continue;
-        uint64_t initialSize = 0;
-        AVMRelaxKind kind = getRelaxKind(old, marker, initialSize);
-        if (kind == AVMRelaxData) {
-          fieldOffsets[i] = aux.relocStates[i] == 3 ? 1 : 0;
-          continue;
-        }
-        fieldOffsets[aux.relocPairs[i]] =
-            aux.relocStates[i] == initialSize
-                ? (kind == AVMRelaxCond ? 3 : 1)
-                : 1;
-      }
-
-      uint64_t delta = 0;
-      for (size_t i = 0, e = relocs.size(); i != e; ++i) {
-        relocs[i].offset -= delta;
-        if (aux.relocTypes[i] != R_AVM_NONE || relocs[i].type == R_AVM_RELAX)
-          relocs[i].type = aux.relocTypes[i];
-        delta = aux.relocDeltas[i];
-      }
-      for (auto [i, marker] : llvm::enumerate(relocs))
-        if (aux.relocStates[i])
-          relocs[aux.relocPairs[i]].offset =
-              marker.offset + fieldOffsets[aux.relocPairs[i]];
-    }
-  }
+  for (OutputSection *osec : ctx.outputSections)
+    for (InputSection *sec : getInputSections(*osec, storage))
+      if (sec->flags & SHF_ALLOC)
+        for (Relocation &r : sec->relocs())
+          if (r.expr != R_RELAX_HINT)
+            r.addend = adjustRelocAddend(*r.sym, r.addend);
 }
 } // namespace
 

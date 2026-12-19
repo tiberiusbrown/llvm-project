@@ -4,6 +4,7 @@
 ; RUN: ld.lld --avm-print-stack-usage %t.partial -o %t.relinked 2>&1 | FileCheck %s --check-prefix=SAFE
 ; RUN: not ld.lld -e overflow %t.o -o %t.over 2>&1 | FileCheck %s --check-prefix=OVER
 ; RUN: ld.lld -e unknown --avm-print-stack-gaps %t.o -o %t.unknown 2>&1 | FileCheck %s --check-prefix=UNKNOWN
+; RUN: ld.lld -e computed --avm-print-stack-usage --avm-print-stack-gaps %t.o -o %t.computed 2>&1 | FileCheck %s --check-prefix=OFFSET
 ; RUN: ld.lld -e recursive --avm-print-stack-gaps %t.o -o %t.recursive 2>&1 | FileCheck %s --check-prefix=RECURSIVE
 
 ; SAFE: complete bound: yes
@@ -12,6 +13,8 @@
 ; OVER: error: AVM maximum provable stack usage is {{[0-9]+}} bytes; limit is 256 bytes
 ; OVER: huge: frame
 ; UNKNOWN: unresolved indirect call
+; OFFSET-DAG: complete bound: no
+; OFFSET-DAG: unresolved indirect call
 ; RECURSIVE: recursive call continuation
 
 define void @_start(i1 %which) addrspace(1) {
@@ -30,6 +33,13 @@ define void @overflow(ptr addrspace(1) %f) addrspace(1) {
 
 define void @unknown(ptr addrspace(1) %f) addrspace(1) {
   call addrspace(1) void %f()
+  ret void
+}
+
+; The computed address can name a function with a larger frame than @small.
+define void @computed(i24 %delta) addrspace(1) {
+  %target = getelementptr i8, ptr addrspace(1) @small, i24 %delta
+  tail call addrspace(1) void %target()
   ret void
 }
 

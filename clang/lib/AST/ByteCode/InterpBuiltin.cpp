@@ -1215,13 +1215,11 @@ static bool interp__builtin_atomic_lock_free(InterpState &S, CodePtr OpPC,
   CharUnits Size = CharUnits::fromQuantity(SizeVal);
   if (Size.isPowerOfTwo()) {
     // Check against inlining width.
-    unsigned InlineWidthBits =
-        S.getASTContext().getTargetInfo().getMaxAtomicInlineWidth();
-    if (Size <= S.getASTContext().toCharUnitsFromBits(InlineWidthBits)) {
-
-      // OK, we will inline appropriately-aligned operations of this size,
-      // and _Atomic(T) is appropriately-aligned.
-      if (Size == CharUnits::One())
+    const ASTContext &Ctx = S.getASTContext();
+    const TargetInfo &Target = Ctx.getTargetInfo();
+    unsigned InlineWidthBits = Target.getMaxAtomicInlineWidth();
+    if (Size <= Ctx.toCharUnitsFromBits(InlineWidthBits)) {
+      if (Target.hasBuiltinAtomic(Ctx.toBits(Size), Target.getCharWidth()))
         return returnBool(true);
 
       // Same for null pointers.

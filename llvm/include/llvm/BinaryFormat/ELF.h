@@ -330,6 +330,7 @@ enum {
 enum : unsigned {
   EF_AVM_ABI_V1 = 0x00000001, // Retired flexible FF page.
   EF_AVM_ABI_V2 = 0x00000002, // Fixed-register FF page.
+  EF_AVM_ABI_V3 = 0x00000003, // Tagged virtual slots and indirect C++ records.
 };
 
 // ELF relocations for the Arduboy Virtual Machine.

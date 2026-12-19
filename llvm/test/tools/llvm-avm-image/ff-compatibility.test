@@ -1,6 +1,10 @@
 # RUN: split-file %s %t
 # RUN: llvm-mc -triple=avm -filetype=obj %t/input.s -o %t/new.o
 # RUN: ld.lld %t/new.o -o %t/new.elf
+# RUN: %python %t/old.py %t/new.o %t/v2.o 2
+# RUN: not ld.lld %t/v2.o -o %t/mixed.elf 2>&1 | FileCheck %s --check-prefix=LINK
+# RUN: %python %t/old.py %t/new.elf %t/v2.elf 2
+# RUN: llvm-avm-image %t/v2.elf -o %t/v2.bin
 # RUN: %python %t/old.py %t/new.o %t/old.o 1
 # RUN: not ld.lld %t/old.o -o %t/old.elf 2>&1 | FileCheck %s --check-prefix=LINK
 # RUN: %python %t/old.py %t/new.o %t/unversioned.o 0

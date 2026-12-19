@@ -24,6 +24,7 @@
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/ValueHandle.h"
 #include "llvm/InitializePasses.h"
 #include "llvm/Pass.h"
 #include "llvm/Support/Alignment.h"
@@ -222,16 +223,16 @@ static unsigned combineProgramLoadPairs(ArrayRef<BasicBlock *> Blocks,
                                         const DataLayout &DL) {
   unsigned NumCombined = 0;
   for (BasicBlock *BB : Blocks) {
-    SmallVector<LoadInst *, 8> Loads;
+    // A successful combine deletes a later worklist entry as well. WeakVH
+    // goes null on deletion and does not follow RAUW to the new truncation.
+    SmallVector<WeakVH, 8> Loads;
     for (Instruction &I : *BB)
       if (auto *Load = dyn_cast<LoadInst>(&I))
         Loads.push_back(Load);
 
-    for (LoadInst *Load : Loads) {
-      if (!Load->getParent())
-        continue;
-      NumCombined += combineProgramLoadPair(Load, ElementBits, DL);
-    }
+    for (Value *V : Loads)
+      if (V)
+        NumCombined += combineProgramLoadPair(cast<LoadInst>(V), ElementBits, DL);
   }
   return NumCombined;
 }

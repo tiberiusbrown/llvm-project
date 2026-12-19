@@ -21,8 +21,11 @@
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/Module.h"
 #include "llvm/MC/MCAsmInfo.h"
 #include "llvm/MC/MCContext.h"
+#include "llvm/MC/MCELFObjectWriter.h"
+#include "llvm/MC/MCELFStreamer.h"
 #include "llvm/MC/MCInst.h"
 #include "llvm/MC/MCSectionELF.h"
 #include "llvm/MC/MCStreamer.h"
@@ -125,6 +128,10 @@ class AVMAsmPrinter final : public AsmPrinter {
   static bool constantContainsProgramPointer(const Constant *C) {
     if (typeContainsProgramPointer(C->getType()))
       return true;
+    // A reference emits the symbol, not its initializer. Initializers can
+    // refer back to this global, directly or through another definition.
+    if (isa<GlobalValue>(C))
+      return false;
     for (const Use &Operand : C->operands())
       if (constantContainsProgramPointer(cast<Constant>(Operand)))
         return true;
@@ -231,6 +238,26 @@ class AVMAsmPrinter final : public AsmPrinter {
 public:
   AVMAsmPrinter(TargetMachine &TM, std::unique_ptr<MCStreamer> Streamer)
       : AsmPrinter(TM, std::move(Streamer), ID) {}
+
+  void emitStartOfAsmFile(Module &M) override {
+    Metadata *Flag = M.getModuleFlag("avm.abi");
+    if (!Flag)
+      return;
+    auto *Version = mdconst::dyn_extract<ConstantInt>(Flag);
+    if (Version && Version->getValue() == ELF::EF_AVM_ABI_V3)
+      return;
+    // Preserve the ABI of archived bitcode in object output. A later link
+    // will diagnose it just like any other V2 input. Text assembly has no
+    // version directive and would silently acquire the assembler's ABI.
+    if (Version && Version->getValue() == ELF::EF_AVM_ABI_V2 &&
+        OutStreamer->getAssemblerPtr()) {
+      static_cast<MCELFStreamer &>(*OutStreamer).getWriter().setELFHeaderEFlags(
+          ELF::EF_AVM_ABI_V2);
+      return;
+    }
+    OutContext.reportError(SMLoc(),
+                           "incompatible AVM bitcode ABI, recompile the input");
+  }
 
   void emitFunctionBodyStart() override {
     OutgoingBytes = 0;

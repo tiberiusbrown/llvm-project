@@ -26,6 +26,7 @@
 #include "clang/Sema/SemaAMDGPU.h"
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaHLSL.h"
+#include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaRISCV.h"
 #include "llvm/ADT/SmallVector.h"
@@ -197,8 +198,9 @@ namespace {
       const auto *SrcPtr = SrcExpr.get()->getType()->getAs<PointerType>();
       const auto *DestPtr = DestType->getAs<PointerType>();
       if (!SrcPtr || !DestPtr ||
-          SrcPtr->getPointeeType().isAddressSpaceOverlapping(
-              DestPtr->getPointeeType(), Self.Context))
+          !hasAVMPointerAddressSpaceMismatch(Self.Context,
+                                             SrcPtr->getPointeeType(),
+                                             DestPtr->getPointeeType()))
         return false;
 
       Self.Diag(OpRange.getBegin(), diag::err_bad_cxx_cast_addr_space_mismatch)
@@ -2686,8 +2688,9 @@ static TryCastResult TryReinterpretCast(Sema &Self, ExprResult &SrcExpr,
 static TryCastResult TryAddressSpaceCast(Sema &Self, ExprResult &SrcExpr,
                                          QualType DestType, bool CStyle,
                                          unsigned &msg, CastKind &Kind) {
-  if (!Self.getLangOpts().OpenCL && !Self.getLangOpts().SYCLIsDevice &&
-      Self.Context.getTargetInfo().getTriple().getArch() != llvm::Triple::avm)
+  bool IsAVM =
+      Self.Context.getTargetInfo().getTriple().getArch() == llvm::Triple::avm;
+  if (!Self.getLangOpts().OpenCL && !Self.getLangOpts().SYCLIsDevice && !IsAVM)
     // FIXME: As compiler doesn't have any information about overlapping addr
     // spaces at the moment we have to be permissive here.
     return TC_NotApplicable;
@@ -2706,8 +2709,10 @@ static TryCastResult TryAddressSpaceCast(Sema &Self, ExprResult &SrcExpr,
     return TC_NotApplicable;
   auto SrcPointeeType = SrcPtrType->getPointeeType();
   auto DestPointeeType = DestPtrType->getPointeeType();
-  if (!DestPointeeType.isAddressSpaceOverlapping(SrcPointeeType,
-                                                 Self.getASTContext())) {
+  if (IsAVM ? hasAVMPointerAddressSpaceMismatch(Self.Context, SrcPointeeType,
+                                                DestPointeeType)
+            : !DestPointeeType.isAddressSpaceOverlapping(SrcPointeeType,
+                                                         Self.Context)) {
     msg = diag::err_bad_cxx_cast_addr_space_mismatch;
     return TC_Failed;
   }
@@ -2738,20 +2743,6 @@ void CastOperation::checkAddressSpaceCast(QualType SrcType, QualType DestType) {
   //   local int ** p;
   //   return (generic int **) p;
   // warn even though local -> generic is permitted.
-  if (Self.Context.getTargetInfo().getTriple().getArch() == llvm::Triple::avm) {
-    const auto *SrcPtr = SrcType->getAs<PointerType>();
-    const auto *DestPtr = DestType->getAs<PointerType>();
-    if (SrcPtr && DestPtr &&
-        !SrcPtr->getPointeeType().isAddressSpaceOverlapping(
-            DestPtr->getPointeeType(), Self.Context)) {
-      Self.Diag(OpRange.getBegin(), diag::err_bad_cxx_cast_addr_space_mismatch)
-          << CT_CStyle << SrcType << DestType
-          << SrcExpr.get()->getSourceRange();
-      SrcExpr = ExprError();
-      return;
-    }
-  }
-
   if (Self.getLangOpts().OpenCL) {
     const Type *DestPtr, *SrcPtr;
     bool Nested = false;
@@ -3145,6 +3136,16 @@ void CastOperation::CheckCStyleCast() {
   }
 
   assert(!SrcType->isPlaceholderType());
+
+  if (Self.Context.getTargetInfo().getTriple().getArch() == llvm::Triple::avm &&
+      SrcType->isPointerType() && DestType->isPointerType() &&
+      SrcExpr.get()->isNullPointerConstant(Self.Context,
+                                           Expr::NPC_NeverValueDependent)) {
+    Kind = CK_NullToPointer;
+    return;
+  }
+  if (rejectAVMAddressSpaceCast(CT_CStyle))
+    return;
 
   checkAddressSpaceCast(SrcType, DestType);
   if (SrcExpr.isInvalid())

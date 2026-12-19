@@ -632,6 +632,8 @@ ItaniumCXXABI::ConvertMemberPointerType(const MemberPointerType *MPT) {
 ///  - method pointers are virtual if (memptr.ptr & 1) is nonzero
 ///  - the this-adjustment is (memptr.adj)
 ///  - the virtual offset is (memptr.ptr - 1)
+/// AVM also tags the low bit of ptr, but stores the vtable slot index in the
+/// remaining bits because its three-byte vtable entries can have odd offsets.
 ///
 /// In the ARM ABI:
 ///  - method pointers are virtual if (memptr.adj & 1) is nonzero
@@ -707,8 +709,16 @@ CGCallee ItaniumCXXABI::EmitLoadOfMemberFunctionPointer(
   // On ARM64, to reserve extra space in virtual member function pointers,
   // we only pay attention to the low 32 bits of the offset.
   llvm::Value *VTableOffset = FnAsInt;
-  if (!UseARMMethodPtrABI)
+  if (CGM.getTriple().getArch() == llvm::Triple::avm) {
+    unsigned EntrySize = CGM.getLangOpts().RelativeCXXABIVTables
+                             ? 4
+                             : CGM.getDataLayout().getPointerSize(1);
+    VTableOffset = Builder.CreateMul(
+        Builder.CreateLShr(FnAsInt, ptr_1),
+        llvm::ConstantInt::get(FnAsInt->getType(), EntrySize));
+  } else if (!UseARMMethodPtrABI) {
     VTableOffset = Builder.CreateSub(VTableOffset, ptr_1);
+  }
   if (Use32BitVTableOffsetABI) {
     VTableOffset = Builder.CreateTrunc(VTableOffset, CGF.Int32Ty);
     VTableOffset = Builder.CreateZExt(VTableOffset, FnAsInt->getType());
@@ -1201,11 +1211,18 @@ llvm::Constant *ItaniumCXXABI::BuildMemberPointer(const CXXMethodDecl *MD,
 
   // Get the function pointer (or index if this is a virtual function).
   llvm::Constant *MemPtr[2];
-  llvm::Type *PtrTy = CGM.getTriple().getArch() == llvm::Triple::avm
-                          ? llvm::Type::getIntNTy(CGM.getLLVMContext(), 24)
-                          : CGM.PtrDiffTy;
+  bool IsAVM = CGM.getTriple().getArch() == llvm::Triple::avm;
+  llvm::Type *PtrTy =
+      IsAVM ? llvm::Type::getIntNTy(CGM.getLLVMContext(), 24) : CGM.PtrDiffTy;
   if (MD->isVirtual()) {
     uint64_t Index = CGM.getItaniumVTableContext().getMethodVTableIndex(MD);
+    if (IsAVM) {
+      MemPtr[0] = llvm::ConstantInt::get(PtrTy, (Index << 1) | 1);
+      MemPtr[1] = llvm::ConstantInt::getSigned(CGM.PtrDiffTy,
+                                               ThisAdjustment.getQuantity());
+      return llvm::ConstantStruct::getAnon(MemPtr);
+    }
+
     uint64_t VTableOffset;
     if (CGM.getLangOpts().RelativeCXXABIVTables) {
       // Multiply by 4-byte relative offsets.
@@ -1213,9 +1230,7 @@ llvm::Constant *ItaniumCXXABI::BuildMemberPointer(const CXXMethodDecl *MD,
     } else {
       const ASTContext &Context = getContext();
       CharUnits PointerWidth = Context.toCharUnitsFromBits(
-          CGM.getTriple().getArch() == llvm::Triple::avm
-              ? 24
-              : Context.getTargetInfo().getPointerWidth(LangAS::Default));
+          Context.getTargetInfo().getPointerWidth(LangAS::Default));
       VTableOffset = Index * PointerWidth.getQuantity();
     }
 

@@ -1436,6 +1436,10 @@ void CodeGenModule::Release() {
     // it if every module was compiled with /hotpatch.
     getModule().addModuleFlag(llvm::Module::Min, "ms-hotpatch", 1);
   }
+  if (getTriple().getArch() == llvm::Triple::avm)
+    getModule().addModuleFlag(llvm::Module::Error, "avm.abi",
+                              llvm::ELF::EF_AVM_ABI_V3);
+
   if (CodeGenOpts.OptimizationLevel > 0 && CodeGenOpts.StrictVTablePointers) {
     // We don't support LTO with 2 with different StrictVTablePointers
     // FIXME: we could support it by stripping all the information introduced

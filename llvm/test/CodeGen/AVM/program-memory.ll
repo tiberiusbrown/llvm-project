@@ -151,6 +151,31 @@ define i32 @program_ptrtoint(ptr addrspace(1) %pointer) {
   ret i32 %bits
 }
 
+define i32 @masked_program_address(i32 %offset) {
+; CHECK-LABEL: masked_program_address:
+; CHECK:       add32
+; CHECK:       zext8
+; CHECK:       ret
+  %base = ptrtoint ptr addrspace(1) @callback to i32
+  %address = add i32 %base, %offset
+  %masked = and i32 %address, 16777215
+  ret i32 %masked
+}
+
+define i8 @load_masked_program_address(i32 %offset) {
+; CHECK-LABEL: load_masked_program_address:
+; CHECK:       add32
+; CHECK-NOT:   zext8
+; CHECK-NOT:   and
+; CHECK:       ldp8u
+  %base = ptrtoint ptr addrspace(1) @flash_bytes to i32
+  %address = add i32 %base, %offset
+  %masked = and i32 %address, 16777215
+  %pointer = inttoptr i32 %masked to ptr addrspace(1)
+  %value = load i8, ptr addrspace(1) %pointer, align 1
+  ret i8 %value
+}
+
 declare void @consume_program_pointer(ptr addrspace(1))
 
 define void @computed_program_argument(ptr addrspace(1) %base, i32 %offset) {

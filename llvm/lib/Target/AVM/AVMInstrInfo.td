@@ -11,10 +11,6 @@ def AVMService8 : Operand<i32>;
 def AVMBranchTarget : Operand<OtherVT>;
 
 def SDT_AVMCall : SDTypeProfile<0, -1, [SDTCisVT<0, i32>]>;
-def SDT_AVMLoad24 : SDTypeProfile<1, 1, [SDTCisVT<0, i32>,
-                                         SDTCisVT<1, i16>]>;
-def SDT_AVMStore24 : SDTypeProfile<0, 2, [SDTCisVT<0, i32>,
-                                           SDTCisVT<1, i16>]>;
 def SDT_AVMCallSeqStart : SDCallSeqStart<[SDTCisVT<0, i16>,
                                           SDTCisVT<1, i16>]>;
 def SDT_AVMCallSeqEnd : SDCallSeqEnd<[SDTCisVT<0, i16>,
@@ -29,10 +25,6 @@ def AVMretglue : SDNode<"AVMISD::RET_GLUE", SDTNone,
 def AVMcall : SDNode<"AVMISD::CALL", SDT_AVMCall,
                      [SDNPHasChain, SDNPOutGlue, SDNPOptInGlue,
                       SDNPVariadic]>;
-def AVMload24 : SDNode<"AVMISD::LOAD24", SDT_AVMLoad24,
-                       [SDNPHasChain]>;
-def AVMstore24 : SDNode<"AVMISD::STORE24", SDT_AVMStore24,
-                        [SDNPHasChain]>;
 def AVMcallseq_start : SDNode<"ISD::CALLSEQ_START", SDT_AVMCallSeqStart,
                               [SDNPHasChain, SDNPOutGlue]>;
 def AVMcallseq_end : SDNode<"ISD::CALLSEQ_END", SDT_AVMCallSeqEnd,
