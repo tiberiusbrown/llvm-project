@@ -517,29 +517,6 @@ class AVMAsmParser final : public MCTargetAsmParser {
     return false;
   }
 
-  bool parseSTSP8(StringRef Name, SMLoc NameLoc, OperandVector &Operands) {
-    unsigned Offset = 0;
-    MCRegister Reg;
-    if (parseSPMemory(Offset) || Parser.parseComma())
-      return true;
-    MCInst Inst;
-    if (parseStackReg(Reg))
-      return true;
-    const bool IsCompact = isCompactRegister(Reg);
-    if (IsCompact) {
-      if (Offset > 15)
-        return error(NameLoc,
-                     "compact stack offset is out of unsigned 4-bit range");
-      Inst.setOpcode(AVM::STSP8_COMPACT);
-    } else {
-      Inst.setOpcode(AVM::STSP8);
-    }
-    Inst.addOperand(MCOperand::createImm(Offset));
-    Inst.addOperand(MCOperand::createReg(Reg));
-    return finishInstruction(std::move(Inst), Parser.getTok().getLoc(),
-                             Operands, Name, NameLoc);
-  }
-
   bool parseLEASP(StringRef Name, SMLoc NameLoc, OperandVector &Operands) {
     MCRegister Reg;
     if (parseStackReg(Reg) || Parser.parseComma())
@@ -557,15 +534,23 @@ class AVMAsmParser final : public MCTargetAsmParser {
   }
 
   bool parseSPMemoryInstruction(unsigned Opcode, bool IsStore, StringRef Name,
-                                SMLoc NameLoc, OperandVector &Operands) {
+                                SMLoc NameLoc, OperandVector &Operands,
+                                unsigned CompactOpcode = 0) {
     MCRegister Reg;
     unsigned Offset = 0;
-    if (IsStore) {
-      if (parseSPMemory(Offset) || Parser.parseComma() || parseStackReg(Reg))
-        return true;
-    } else {
-      if (parseStackReg(Reg) || Parser.parseComma() || parseSPMemory(Offset))
-        return true;
+    if (IsStore && (parseSPMemory(Offset) || Parser.parseComma()))
+      return true;
+    const StringRef RegName = Parser.getTok().getString();
+    if (parseStackReg(Reg) ||
+        (!IsStore && (Parser.parseComma() || parseSPMemory(Offset))))
+      return true;
+
+    if (CompactOpcode && isCompactRegister(Reg)) {
+      if (Offset <= 15)
+        Opcode = CompactOpcode;
+      else if (RegName.starts_with_insensitive("c"))
+        return error(NameLoc,
+                     "compact stack offset is out of unsigned 4-bit range");
     }
     MCInst Inst;
     Inst.setOpcode(Opcode);
@@ -574,64 +559,6 @@ class AVMAsmParser final : public MCTargetAsmParser {
     Inst.addOperand(MCOperand::createReg(Reg));
     if (!IsStore)
       Inst.addOperand(MCOperand::createImm(Offset));
-    return finishInstruction(std::move(Inst), Parser.getTok().getLoc(),
-                             Operands, Name, NameLoc);
-  }
-
-  bool parseLDSP8U(StringRef Name, SMLoc NameLoc, OperandVector &Operands) {
-    MCRegister Reg;
-    unsigned Offset = 0;
-    if (parseStackReg(Reg) || Parser.parseComma() || parseSPMemory(Offset))
-      return true;
-    const bool IsCompact = isCompactRegister(Reg);
-    if (IsCompact) {
-      if (Offset > 15)
-        return error(NameLoc,
-                     "compact stack offset is out of unsigned 4-bit range");
-    }
-    MCInst Inst;
-    Inst.setOpcode(IsCompact ? AVM::LDSP8U_COMPACT : AVM::LDSP8U);
-    Inst.addOperand(MCOperand::createReg(Reg));
-    Inst.addOperand(MCOperand::createImm(Offset));
-    return finishInstruction(std::move(Inst), Parser.getTok().getLoc(),
-                             Operands, Name, NameLoc);
-  }
-
-  bool parseSPWordInstruction(StringRef Name, SMLoc NameLoc,
-                              OperandVector &Operands, bool IsStore) {
-    MCRegister Reg;
-    unsigned Offset = 0;
-    if (IsStore) {
-      if (parseSPMemory(Offset) || Parser.parseComma())
-        return true;
-      if (parseStackReg(Reg))
-        return true;
-      const bool IsCompact = isCompactRegister(Reg);
-      if (IsCompact) {
-        if (Offset > 15)
-          return error(NameLoc,
-                       "compact stack offset is out of unsigned 4-bit range");
-      }
-      MCInst Inst;
-      Inst.setOpcode(IsCompact ? AVM::STSP16_COMPACT : AVM::STSP16);
-      Inst.addOperand(MCOperand::createImm(Offset));
-      Inst.addOperand(MCOperand::createReg(Reg));
-      return finishInstruction(std::move(Inst), Parser.getTok().getLoc(),
-                               Operands, Name, NameLoc);
-    }
-
-    if (parseStackReg(Reg) || Parser.parseComma() || parseSPMemory(Offset))
-      return true;
-    const bool IsCompact = isCompactRegister(Reg);
-    if (IsCompact) {
-      if (Offset > 15)
-        return error(NameLoc,
-                     "compact stack offset is out of unsigned 4-bit range");
-    }
-    MCInst Inst;
-    Inst.setOpcode(IsCompact ? AVM::LDSP16_COMPACT : AVM::LDSP16);
-    Inst.addOperand(MCOperand::createReg(Reg));
-    Inst.addOperand(MCOperand::createImm(Offset));
     return finishInstruction(std::move(Inst), Parser.getTok().getLoc(),
                              Operands, Name, NameLoc);
   }
@@ -1647,16 +1574,20 @@ public:
     if (Lower == "leasp")
       return parseLEASP(Name, NameLoc, Operands);
     if (Lower == "ldsp8u")
-      return parseLDSP8U(Name, NameLoc, Operands);
+      return parseSPMemoryInstruction(AVM::LDSP8U, false, Name, NameLoc,
+                                      Operands, AVM::LDSP8U_COMPACT);
     if (Lower == "ldsp8s")
       return parseSPMemoryInstruction(AVM::LDSP8S, false, Name, NameLoc,
                                       Operands);
     if (Lower == "stsp8")
-      return parseSTSP8(Name, NameLoc, Operands);
+      return parseSPMemoryInstruction(AVM::STSP8, true, Name, NameLoc, Operands,
+                                      AVM::STSP8_COMPACT);
     if (Lower == "ldsp16")
-      return parseSPWordInstruction(Name, NameLoc, Operands, false);
+      return parseSPMemoryInstruction(AVM::LDSP16, false, Name, NameLoc,
+                                      Operands, AVM::LDSP16_COMPACT);
     if (Lower == "stsp16")
-      return parseSPWordInstruction(Name, NameLoc, Operands, true);
+      return parseSPMemoryInstruction(AVM::STSP16, true, Name, NameLoc,
+                                      Operands, AVM::STSP16_COMPACT);
     if (Lower == "nop")
       return parseNop(Name, NameLoc, Operands);
     if (Lower == "clr")

@@ -17,6 +17,7 @@
 #include "llvm/CodeGen/LivePhysRegs.h"
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
+#include "llvm/Support/MathExtras.h"
 #include <array>
 #include <cstdint>
 #include <iterator>
@@ -85,6 +86,21 @@ unsigned getCompactOpcode(unsigned Opcode) {
   default:
     return 0;
   }
+}
+
+bool compactStackAccess(MachineInstr &MI, const AVMInstrInfo &TII) {
+  bool Load = MI.getOpcode() == AVM::LDSP16;
+  if (!Load && MI.getOpcode() != AVM::STSP16)
+    return false;
+
+  const MachineOperand &Offset = MI.getOperand(Load ? 1 : 0);
+  Register Reg = MI.getOperand(Load ? 0 : 1).getReg();
+  if (!Offset.isImm() || !isUInt<4>(Offset.getImm()) ||
+      !AVM::UpperGPR16RegClass.contains(Reg))
+    return false;
+
+  MI.setDesc(TII.get(Load ? AVM::LDSP16_COMPACT : AVM::STSP16_COMPACT));
+  return true;
 }
 
 class BlockValueCleanup {
@@ -412,6 +428,8 @@ void BlockValueCleanup::forwardOperands(MachineInstr &MI) {
           return !O.isReg() || AVM::UpperGPR16RegClass.contains(O.getReg());
         }))
       MI.setDesc(TII.get(Compact));
+    else
+      compactStackAccess(MI, TII);
     if (TII.getInstSizeInBytes(MI) > Bytes ||
         TII.getInstrLatency(nullptr, MI) > Cycles) {
       MO.setReg(AVM::WordRegs[From]);
@@ -456,6 +474,8 @@ void BlockValueCleanup::rewriteBlock(const AVMRegisterRange &Ranges) {
       continue;
     }
 
+    // Prefer the shorter form before considering a store's alternate sources.
+    Changed |= compactStackAccess(MI, TII);
     if (AVM::isWordStackStore(MI))
       dropStackStorePairUses(MI);
     bool WordCopy = isWordCopy(MI);

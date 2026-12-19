@@ -1,0 +1,43 @@
+# RUN: llc -mtriple=avm -O2 -run-pass=avm-late-peephole -verify-machineinstrs %s -o - | FileCheck %s
+
+---
+name: forward_to_upper
+tracksRegLiveness: true
+stack:
+  - { id: 0, type: spill-slot, offset: 4, size: 2, alignment: 1 }
+body: |
+  bb.0:
+    liveins: $r4, $sp
+    ; CHECK-LABEL: name: forward_to_upper
+    ; CHECK: $r0 = MOV_RR $r4
+    ; CHECK-NEXT: STSP16_COMPACT 4, $r4, implicit $sp :: (store (s16) into %stack.0, align 1)
+    ; CHECK-NEXT: RET {{.*}}implicit $r0
+    $r0 = MOV_RR $r4
+    STSP16 4, $r0, implicit $sp :: (store (s16) into %stack.0, align 1)
+    RET implicit-def dead $sp, implicit $sp, implicit $r0
+...
+---
+name: compact_word_boundaries
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $sp
+    ; CHECK-LABEL: name: compact_word_boundaries
+    ; CHECK: $r4 = LDSP16_COMPACT 0, implicit $sp
+    ; CHECK-NEXT: $r7 = LDSP16_COMPACT 15, implicit $sp
+    ; CHECK-NEXT: $r6 = LDSP16 16, implicit $sp
+    ; CHECK-NEXT: $r3 = LDSP16 0, implicit $sp
+    ; CHECK-NEXT: STSP16_COMPACT 0, $r4, implicit $sp
+    ; CHECK-NEXT: STSP16_COMPACT 15, $r7, implicit $sp
+    ; CHECK-NEXT: STSP16 16, $r6, implicit $sp
+    ; CHECK-NEXT: STSP16 0, $r3, implicit $sp
+    $r4 = LDSP16 0, implicit $sp
+    $r7 = LDSP16 15, implicit $sp
+    $r6 = LDSP16 16, implicit $sp
+    $r3 = LDSP16 0, implicit $sp
+    STSP16 0, $r4, implicit $sp
+    STSP16 15, $r7, implicit $sp
+    STSP16 16, $r6, implicit $sp
+    STSP16 0, $r3, implicit $sp
+    RET implicit-def dead $sp, implicit $sp
+...

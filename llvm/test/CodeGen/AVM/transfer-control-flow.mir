@@ -14,8 +14,8 @@ body: |
     liveins: $r4r5, $sp
     ; CHECK-LABEL: name: loop_entry_transfers
     ; CHECK: $r0r1 = MOV32_F2 $r4r5
-    ; CHECK: $r6 = LDSP16 0
-    ; CHECK: STSP16 2, $r4
+    ; CHECK: $r6 = LDSP16_COMPACT 0
+    ; CHECK: STSP16_COMPACT 2, $r4
     $r0r1 = MOV32_F2 $r4r5
     $r6 = LDSP16 0, implicit $sp :: (load (s16) from %stack.0, align 1)
     STSP16 2, $r4, implicit $sp :: (store (s16) into %stack.1, align 1)
@@ -25,8 +25,8 @@ body: |
     liveins: $r0r1, $r6, $sp
     ; CHECK: bb.1:
     ; CHECK: $r4r5 = MOV32_F2 $r0r1
-    ; CHECK: STSP16 0, $r6
-    ; CHECK: $r4 = LDSP16 2
+    ; CHECK: STSP16_COMPACT 0, $r6
+    ; CHECK: $r4 = LDSP16_COMPACT 2
     $r4r5 = MOV32_F2 $r0r1
     STSP16 0, $r6, implicit $sp :: (store (s16) into %stack.0, align 1)
     $r4 = LDSP16 2, implicit $sp :: (load (s16) from %stack.1, align 1)
